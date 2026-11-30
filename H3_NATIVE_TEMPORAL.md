@@ -9,6 +9,7 @@ Existing Add Guide motion-transfer LoRAs were trained under a different conditio
 ## Any LoRA: `reference_mode = redistribute` (1.124.0)
 
 The default mode aligns the generated video with `<Video N>` for the base model and any LoRA, without a TARA-trained LoRA. The reference keeps its native RoPE positions. The temporal bias decides where inside the reference the attention goes, while the reference keeps its native share of the attention. Use `content (TARA LoRA)` with a LoRA trained with TARA. Explanation with illustrations and measurements: [TARA_REDISTRIBUTE.md](https://github.com/alisson-anjos/TARA-H3/blob/main/docs/TARA_REDISTRIBUTE.md).
+Example: [examples/h3_tara_redistribute_any_lora.comfy.json](examples/h3_tara_redistribute_any_lora.comfy.json) (Ref2VA + turbo LoRA + any `<Video 1>` LoRA). The other `h3_tara_*` examples use the TARA LoRA and set `content (TARA LoRA)` explicitly.
 
 ## Video comparison: an Add Guide-trained LoRA with native temporal alignment
 
