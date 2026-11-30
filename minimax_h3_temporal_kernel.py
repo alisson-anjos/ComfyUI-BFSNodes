@@ -38,7 +38,7 @@ def run(kind, q, k, v, plan, ctx, **kwargs):
         return None
     policy = policy_for(api, plan, ctx)
     if not getattr(plan, '_native_'+kind+'_logged', False):
-        print(f'[BFS H3 native temporal] Kitchen ONE-PASS {kind} kernel ACTIVE; temporal bias fused; no per-frame attention loop.', flush=True)
+        print(f'[TARA-H3] Kitchen ONE-PASS {kind} kernel ACTIVE; temporal bias fused; no per-frame attention loop.', flush=True)
         setattr(plan, '_native_'+kind+'_logged', True)
     dtype=q.dtype
     if str(dtype)=='torch.float32':

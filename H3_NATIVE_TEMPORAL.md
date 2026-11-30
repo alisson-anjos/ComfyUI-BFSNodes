@@ -6,6 +6,10 @@ Matches ai-toolkit branch [`feat/h3-native-temporal-motion`](https://github.com/
 
 Existing Add Guide motion-transfer LoRAs were trained under a different conditioning contract, but the step-10500 example below shows useful transfer to this native temporal mode. This is an experimental observation, not a guarantee for every LoRA. CPU math/routing tests alone do not validate video quality.
 
+## Any LoRA: `reference_mode = redistribute` (1.124.0)
+
+The default mode aligns the generated video with `<Video N>` for the base model and any LoRA, without a TARA-trained LoRA. The reference keeps its native RoPE positions. The temporal bias decides where inside the reference the attention goes, while the reference keeps its native share of the attention. Use `content (TARA LoRA)` with a LoRA trained with TARA. Explanation with illustrations and measurements: [TARA_REDISTRIBUTE.md](https://github.com/alisson-anjos/TARA-H3/blob/main/docs/TARA_REDISTRIBUTE.md).
+
 ## Video comparison: an Add Guide-trained LoRA with native temporal alignment
 
 [**Play the synchronized side-by-side video**](https://github.com/alisson-anjos/ComfyUI-BFSNodes/raw/refs/heads/feat/h3-native-temporal/docs/media/h3_native_temporal_comparison.mp4)
