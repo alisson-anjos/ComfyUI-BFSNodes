@@ -464,7 +464,7 @@ class BFSH3TokenWeightEditor:
                 'end_percent':('FLOAT',{'default':1.0,'min':0.0,'max':1.0,'step':0.01,'tooltip':'End of the sampling range where token attention weights apply (1.0 = last step).'})}}
     RETURN_TYPES=('CONDITIONING','MODEL','STRING')
     RETURN_NAMES=('positive','model','report')
-    FUNCTION='edit';CATEGORY='BFS/MiniMax H3'
+    FUNCTION='edit';CATEGORY = 'BFS/MiniMax H3'
     DESCRIPTION=('Post-encoder per-token/phrase weight editor for MiniMax H3 (T2V, I2V/FL2VA, Ref2V, Image, and TARA). '
         'Works without re-running Qwen3-VL: upstream encodes the clean prompt once, and this node maps token positions via CPU tokenizer '
         'and applies weights in DiT attention (or Flash Partitions with TARA). '
@@ -521,7 +521,7 @@ class BFSH3TokenWeightEditor:
             from comfy_execution.graph_utils import ExecutionBlocker
             stop=ExecutionBlocker(None)
             message=error or 'INSPECT ONLY: token preview is ready; sampling is intentionally blocked. Set inspect_only=false on this node and queue again to render.'
-            print('[BFS H3 Token Editor] '+message,flush=True)
+            print('[TARA-H3 token editor] '+message,flush=True)
             return {'ui':ui,'result':(stop,stop,message)}
         if mode=='embedding magnitude (experimental)':
             if weights:
@@ -541,7 +541,7 @@ class BFSH3TokenWeightEditor:
                     probe_cfg=dict(start=trace['start'],num_tokens=len(trace['tokens']),seq_len=trace['sequence_length'],prompt_sha256=trace['prompt_sha256'])
                     _install_direct_attention(model,spans,float(attention_strength),start_percent=float(start_percent),end_percent=float(end_percent),extra_biases=extra_biases,probe_cfg=probe_cfg)
         else:raise ValueError('Unknown token weight mode')
-        print(f'[BFS H3 Token Editor] sampling enabled; mode={mode}; {len(weights)} weighted text token(s).',flush=True)
+        print(f'[TARA-H3 token editor] sampling enabled; mode={mode}; {len(weights)} weighted text token(s).',flush=True)
         report=format_report(trace,weights,mode,attention_strength,base_weights,report_format=report_format)
         return {'ui':ui,'result':(conditioning,model,report)}
 

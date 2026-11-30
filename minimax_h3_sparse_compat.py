@@ -39,7 +39,7 @@ def without_owned_blocks(options, patch):
                 inspect.getclosurevars(callback).nonlocals.get('patch') is not patch):
             raise ValueError('Native temporal alignment conflicts with another attention/block replacement patch.')
     # A per-evaluation copy bypasses only this node's producer hooks. That native
-    # producer has no temporal Q/K bias; leaving it installed would bypass BFS.
+    # producer has no temporal Q/K bias; leaving it installed would bypass TARA-H3.
     return dict(options, patches_replace={**options['patches_replace'], 'dit': {}})
 
 

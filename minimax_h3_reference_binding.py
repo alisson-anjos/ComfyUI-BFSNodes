@@ -72,7 +72,7 @@ class BFSMiniMaxH3ReferenceBinding:
             'other_reference_strength':('FLOAT',{'default':1.,'min':.05,'max':4.,'step':.05,
                 'tooltip':'Multiplier for other Pictures inside the same mask. Keep 1 initially; try 0.75 to reduce identity mixing. Includes environment/continuity pictures too.'})},
             'optional':{'target_mask':('MASK',{'tooltip':'One static mask or one mask per prepared shot frame at 24fps. White = affected. Must track the target subject; this node performs no tracking.'})}}
-    RETURN_TYPES=('MODEL',); FUNCTION='apply'; CATEGORY='BFS/MiniMax H3'
+    RETURN_TYPES=('MODEL',); FUNCTION='apply'; CATEGORY = 'BFS/MiniMax H3'
     DESCRIPTION=('Experimental reference-attention control. Connect AFTER TARA and send this MODEL to the guider. '
         'Uses exact Flash Partitions instead of Kitchen/Sol kernels while active. No mask = global target influence. '
         'Masks refer to output/guide positions, not the reference image. Does not change prompt bindings or guarantee identity.')
@@ -80,7 +80,7 @@ class BFSMiniMaxH3ReferenceBinding:
     def apply(self,model,enabled=True,picture_index=1,reference_strength=1.25,other_reference_strength=1.,target_mask=None):
         if not enabled:return (model,)
         if not model.model_options.get('bfs_h3_native_temporal_v1'):
-            raise ValueError('Connect Reference Attention Binding AFTER the BFS H3 TARA node, then route this MODEL to the guider')
+            raise ValueError('Connect Reference Attention Binding AFTER the TARA-H3 Temporal Alignment node, then route this MODEL to the guider')
         if isinstance(picture_index,bool) or not isinstance(picture_index,int) or not 1<=picture_index<=9:
             raise ValueError('Picture index must be an integer between 1 and 9')
         for gain in (reference_strength,other_reference_strength):

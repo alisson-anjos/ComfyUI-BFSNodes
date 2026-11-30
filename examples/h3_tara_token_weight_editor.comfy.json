@@ -165,7 +165,19 @@
         0.2,
         0.25,
         6.0,
-        "flash partitions (no compile)"
+        "flash partitions (no compile)",
+        1.0,
+        0.0,
+        "fixed",
+        "full",
+        0,
+        99,
+        0.0,
+        0.0,
+        "content (TARA LoRA)",
+        1.0,
+        true,
+        ""
       ],
       "widgets_values_named": {
         "motion_video_index": 1,

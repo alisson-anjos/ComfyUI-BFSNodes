@@ -40,7 +40,8 @@
       "window_seconds": 0.2,
       "falloff_seconds": 0.25,
       "max_penalty": 6.0,
-      "attention_backend": "flash partitions (no compile)"
+      "attention_backend": "flash partitions (no compile)",
+      "reference_mode": "content (TARA LoRA)"
     }
   },
   "5": {
