@@ -170,10 +170,17 @@ def attention_override(ctx, previous=None, backend=BACKENDS[1], plan=None, log_f
                     and q.shape[-1] == 128):
                 try:
                     times, sa, sb, ta, tb = plan.rows(q.device)
-                    out = fused.attention_rows(q,k,v,times,sa,sb,ta,tb,ctx.strength,ctx.window,ctx.falloff,ctx.cap)
+                    if getattr(plan, 'preserve_mass', False):
+                        out = fused.attention_preserve(q,k,v,times,sa,sb,ta,tb,ctx.strength,ctx.window,ctx.falloff,
+                                                       ctx.cap,getattr(plan,'mass_log',0.0))
+                    else:
+                        out = fused.attention_rows(q,k,v,times,sa,sb,ta,tb,ctx.strength,ctx.window,ctx.falloff,ctx.cap)
                 except (ImportError, RuntimeError) as exc:
                     failed.add('fused_rows')
                     print(f'[TARA-H3] sage fused (per-row) failed ({exc}); using flash augmented.',flush=True)
+            if out is None and getattr(plan, 'preserve_mass', False):
+                raise RuntimeError('redistribute with reference_token_drop needs the Sage fused Triton kernel '
+                                   '(Triton + SageAttention, head dim 128); use bias only or turn token drop off.')
             if out is None:
                 out = augmented.attention(q,k,v,plan)
         elif chosen == SOL_BACKEND:
@@ -248,8 +255,6 @@ def patch_temporal_model(model, video_index=1, strength=2.0, window=0.2, falloff
     # the native one, so the model does not lean on (copy) the video more than without TARA.
     preserve_mass = reference_mode == REFERENCE_MODES[2]
     if not 0.0 < reference_mass <= 4.0: raise ValueError('reference_mass must be in (0, 4]')
-    if preserve_mass and token_drop_share > 0:
-        raise ValueError('redistribute does not support reference_token_drop yet; set it to 0.')
     if not math.isfinite(structure_guidance) or structure_guidance < 1.0: raise ValueError('structure_guidance must be >= 1 (1 = off)')
     if backend==BACKENDS[4] and fused is None:
         print('[TARA-H3] sage fused needs triton and sageattention; using sage partitions.',flush=True)
@@ -277,8 +282,6 @@ def patch_temporal_model(model, video_index=1, strength=2.0, window=0.2, falloff
         if upstream_drop['video_index'] != video_index:
             raise ValueError('Reference Token Drop and TARA must use the same motion_video_index.')
         token_drop_share, reference_frames = upstream_drop['drop'], upstream_drop['frames'].frames
-        if preserve_mass and token_drop_share > 0:
-            raise ValueError('redistribute does not support Reference Token Drop yet; bypass that node or use bias only.')
     if model.model_options.get(MARKER):
         raise ValueError('Native temporal alignment is already installed. Use only one native temporal node per model path.')
     net = model.get_model_object('diffusion_model')
@@ -358,7 +361,7 @@ def patch_temporal_model(model, video_index=1, strength=2.0, window=0.2, falloff
         if dropping:
             # Pruned motion rows: no fixed grid per frame, so the partition kernels do not apply. The bias (if any)
             # runs as one augmented-head-dim FlashAttention pass; strength 0 keeps the selected backend.
-            if bias_strength and cap:
+            if (bias_strength and cap) or (preserve_mass and reference_mass != 1.0):
                 active_backend = AUGMENTED
             if plan_cache[0] is not layout:
                 plan_cache[:] = [layout, None]
@@ -371,7 +374,7 @@ def patch_temporal_model(model, video_index=1, strength=2.0, window=0.2, falloff
             plan_cache[:] = [layout, fast.make_plan(layout.position_ids,source,target,bias_strength,window,falloff,cap)]
             plan_cache[1].preserve_mass = preserve_mass
             plan_cache[1].mass_log = math.log(reference_mass) if preserve_mass else 0.0
-        if preserve_mass:
+        if preserve_mass and not dropping:
             # one-pass Sage fused kernel with a separate motion-video normalizer (falls back to sage partitions);
             # an explicit flash/sage partitions choice is kept.
             active_backend = dense_backend if dense_backend in (BACKENDS[0], BACKENDS[3]) else BACKENDS[4]
@@ -379,7 +382,10 @@ def patch_temporal_model(model, video_index=1, strength=2.0, window=0.2, falloff
             plan_cache[1] = augmented.LazyPlan(layout.position_ids[:, 0].float()/40.0, source, target, bias_strength,
                                                window, falloff, cap)
             # With token drop and a fast backend selected, prefer the per-row Sage fused kernel (INT8, one pass).
-            plan_cache[1].prefer_fused = dropping and backend in (AUTO, BACKENDS[3], BACKENDS[4])
+            plan_cache[1].prefer_fused = dropping and (preserve_mass or backend in (AUTO, BACKENDS[3], BACKENDS[4]))
+            # redistribute with token drop: per-row Sage fused kernel with a separate motion-video normalizer
+            plan_cache[1].preserve_mass = preserve_mass
+            plan_cache[1].mass_log = math.log(reference_mass) if preserve_mass else 0.0
         reference_biases=None
         controls=to.get(binding.OPTION)
         if controls:
@@ -469,7 +475,7 @@ class BFSMiniMaxH3NativeTemporal:
                     'tooltip':'Apply the temporal bias only at noise levels >= this; later steps run native attention (motion is laid down at high noise).'}),
                 'reference_token_drop': ('FLOAT', {'default':0.0,'min':0.0,'max':0.95,'step':0.05,
                     'tooltip':'Experimental (idea from CodecOPSD, arXiv 2611.31184): leave out this share of the motion video tokens that are most predictable from the previous frame (static background), so the DiT sequence is shorter. 0 = off. Needs reference_frames. With strength > 0 the exact bias runs in one pass: sage fused with per-row times (flash augmented as fallback); strength 0 keeps the selected backend.'}),
-                'reference_mode': (REFERENCE_MODES, {'default': REFERENCE_MODES[2], 'tooltip': 'redistribute (any LoRA, default): the motion video keeps its native RoPE positions, so the base model and any LoRA read it as an ordinary reference; the temporal bias on the aligned clock only redistributes the attention the output gives the motion video in time, its total share stays the native one (no extra copying). content (TARA LoRA): the motion video moves onto the output clock (shared RoPE time) plus the temporal bias; only for a LoRA trained with TARA. bias only (any LoRA): like redistribute without keeping the share; faster and works with reference_token_drop, but the base model copies the video more.'}),
+                'reference_mode': (REFERENCE_MODES, {'default': REFERENCE_MODES[2], 'tooltip': 'redistribute (any LoRA, default): the motion video keeps its native RoPE positions, so the base model and any LoRA read it as an ordinary reference; the temporal bias on the aligned clock only redistributes the attention the output gives the motion video in time, its total share stays the native one (no extra copying). content (TARA LoRA): the motion video moves onto the output clock (shared RoPE time) plus the temporal bias; only for a LoRA trained with TARA. bias only (any LoRA): like redistribute without keeping the share; slightly faster, but the base model copies the video more. All three modes work with reference_token_drop.'}),
                 'reference_mass': ('FLOAT', {'default': 1.0, 'min': 0.05, 'max': 4.0, 'step': 0.05, 'tooltip': 'redistribute only: share of attention the output gives the motion video, relative to native H3 (1 = native). Lower = follows the prompt/LoRA more and copies the video less; the timing still comes from the bias.'}),
                 'reference_frames': ('IMAGE', {'tooltip':'The frames of the motion video, the same ones connected to Reference to Video as <Video N>. Only needed for reference_token_drop.'})}}
     RETURN_TYPES = ('MODEL',)

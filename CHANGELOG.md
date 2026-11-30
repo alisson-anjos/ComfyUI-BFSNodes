@@ -2,13 +2,18 @@
 
 All notable changes to **ComfyUI-BFSNodes** are documented in this file.
 
+## [1.124.1] - 2026-11-30
+
+### Changed
+- **BFS MiniMax H3 TARA - Native Temporal Alignment** synced with [TARA-H3 v0.5.1](https://github.com/alisson-anjos/TARA-H3/releases/tag/v0.5.1): `redistribute (any LoRA)` now works with `reference_token_drop` and **BFS H3 TARA Reference Token Drop**. A 107-frame 416x736 render takes about 30 s at 50 % drop vs 39 s without (RTX 5090).
+
 ## [1.124.0] - 2026-11-30
 
 ### Changed
 - **BFS MiniMax H3 TARA - Native Temporal Alignment** synced with [TARA-H3 v0.5.0](https://github.com/alisson-anjos/TARA-H3/releases/tag/v0.5.0). New default `reference_mode = redistribute (any LoRA)`: temporal alignment for the base model and any LoRA that takes the video as `<Video N>`, with no TARA-trained LoRA. The temporal bias only reorders the attention the output gives the reference video; its total share and every other attention weight stay native, so edits are kept. `reference_mass` scales that share. It runs in one pass on a Sage INT8 Triton kernel. `content (TARA LoRA)` and `bias only (any LoRA)` remain available; `bias only` and `redistribute` keep Add Guide keyframes. How it works: [TARA_REDISTRIBUTE.md](https://github.com/alisson-anjos/TARA-H3/blob/main/docs/TARA_REDISTRIBUTE.md).
 
 ### Added
-- **BFS H3 TARA Reference Token Drop (`BFSH3TARAReferenceTokenDrop`)**: drops redundant motion-video tokens (CodecOPSD-style) for any LoRA; connect it before the TARA node, or use it alone. Not combined with `redistribute` yet.
+- **BFS H3 TARA Reference Token Drop (`BFSH3TARAReferenceTokenDrop`)**: drops redundant motion-video tokens (CodecOPSD-style) for any LoRA; connect it before the TARA node, or use it alone.
 - **BFS H3 TARA Reference Anonymize (`BFSH3TARAReferenceAnonymize`)**: blurs the replaced subject in the motion video from a mask, for person edits without an editing LoRA.
 
 ## [1.123.0] - 2026-11-23
