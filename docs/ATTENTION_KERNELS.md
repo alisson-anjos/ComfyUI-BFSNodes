@@ -55,7 +55,7 @@ spark-attn is about 4 to 5 times less accurate. Attention error is not the same 
 
 - It prefers full attention. A sparse kernel is used only when it is at least 20 % faster than the best full one.
 - Among full kernels, a later one must be at least 5 % faster, so small timing changes do not change your result between runs.
-- A kernel that is missing or fails on your GPU is skipped, and the panel says why.
+- A kernel that cannot run is skipped, and the panel shows *not available on this system*. This is normal: for example, many PyTorch builds for Windows do not include FlashAttention. Hover over the text, or look for `auto kernel:` in the log, to see the exact reason.
 
 The `sparse_attention` option changes this:
 

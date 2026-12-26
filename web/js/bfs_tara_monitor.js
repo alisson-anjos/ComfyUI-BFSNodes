@@ -14,7 +14,7 @@ export function kernelView(kernels) {
     chosen: used && !measured ? { full: !isSparse(used.name) } : null,
     rows: timed.map(k => ({ name: k.name, used: Boolean(k.used), full: !isSparse(k.name), width: Math.max(4, 100 * k.ms / slowest.ms),
                             time: `${k.ms.toFixed(1)} ms`, memory: k.extra_mb == null ? "" : `${Math.round(k.extra_mb)} MB` })),
-    missing: kernels.filter(k => k.ms == null && !k.used).map(k => ({ name: k.name, note: k.note || "not available" })),
+    missing: kernels.filter(k => k.ms == null && !k.used).map(k => ({ name: k.name, note: k.note || "not available", detail: k.detail || "" })),
   };
 }
 const element = (tag, css, text = "") => Object.assign(document.createElement(tag), { textContent: text, style: css });
@@ -49,7 +49,7 @@ export function renderKernels(body, info, data) {
   const missing = view.missing.map(k => {
     const row = element("div", "display:grid;grid-template-columns:122px 1fr;gap:8px;height:18px;align-items:center;color:#8391b3");
     const note = element("span", "white-space:nowrap;overflow:hidden;text-overflow:ellipsis", k.note);
-    note.title = k.note;
+    note.title = k.detail || k.note;
     row.append(element("span", "", k.name), note);
     return row;
   });

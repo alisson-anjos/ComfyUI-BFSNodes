@@ -133,3 +133,17 @@ def test_machines_without_some_kernels(monkeypatch, machine, expected):
         assert sum(row['used'] for row in rows.values()) == 1
         assert ('not available' in rows['sage fused']['note']) == (not machine['has_triton'])
         assert (rows['spark-attn']['ms'] is None) == (not machine['has_kitchen'])
+
+
+def test_unavailable_kernel_reads_calmly_and_keeps_the_reason(monkeypatch, capsys):
+    monkeypatch.setattr(nt, 'KERNEL_CHOICES', {})
+    def broken(exc):
+        def run(): raise exc
+        return run
+    name, rows = nt.pick_kernel('x', [('kitchen full', lambda: 0, None),
+                                      ('flash partitions', broken(RuntimeError('USE_FLASH_ATTENTION was not enabled for build.')), None),
+                                      ('sage partitions', broken(torch.cuda.OutOfMemoryError('out of memory')), None)])
+    assert name == 'kitchen full'
+    assert [row['note'] for row in rows] == ['', 'not available on this system', 'not enough memory']
+    assert rows[1]['detail'] == 'USE_FLASH_ATTENTION was not enabled for build.'
+    assert 'flash partitions (not available on this system: USE_FLASH_ATTENTION' in capsys.readouterr().out

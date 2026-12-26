@@ -88,7 +88,11 @@ def pick_kernel(key, candidates, sync=lambda: None, clock=time.perf_counter, mem
             # Not available here (GPU, driver, package or memory): never pick it.
             if not _is_kernel_error(exc):
                 raise
-            row['note'] = f'failed: {str(exc).splitlines()[0][:120] if str(exc) else type(exc).__name__}'
+            # Normal on many systems (e.g. PyTorch for Windows has no FlashAttention), so the panel
+            # stays calm; the exact reason goes to the log and to the tooltip.
+            row['note'] = ('not enough memory' if isinstance(exc, torch.cuda.OutOfMemoryError) else
+                           'not available on this system')
+            row['detail'] = str(exc).splitlines()[0][:200] if str(exc) else type(exc).__name__
             continue
         if best is None or row['ms'] < best['ms']*(SPARSE_MARGIN if name in ('spark-attn', 'sol-attn') else KERNEL_MARGIN):
             best = row
@@ -97,7 +101,8 @@ def pick_kernel(key, candidates, sync=lambda: None, clock=time.perf_counter, mem
     best['used'] = True
     KERNEL_CHOICES[key] = (best['name'], rows)
     print('[TARA-H3] auto kernel: ' + ', '.join(
-        f"{x['name']} {x['ms']:.1f} ms" if x['ms'] is not None else f"{x['name']} ({x['note']})" for x in rows)
+        f"{x['name']} {x['ms']:.1f} ms" if x['ms'] is not None else
+        f"{x['name']} ({x['note']}{': '+x['detail'] if x.get('detail') else ''})" for x in rows)
         + f" per block -> {best['name']}", flush=True)
     return KERNEL_CHOICES[key]
 

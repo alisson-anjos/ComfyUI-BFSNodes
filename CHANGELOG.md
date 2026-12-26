@@ -2,6 +2,11 @@
 
 All notable changes to **ComfyUI-BFSNodes** are documented in this file.
 
+## [1.125.3] - 2026-12-26
+
+### Changed
+- In the TARA *Kernel speed* panel, a kernel that cannot run now shows "not available on this system" instead of "failed". The exact reason is in the tooltip and in the log (TARA-H3 v0.8.4).
+
 ## [1.125.2] - 2026-12-26
 
 ### Fixed
