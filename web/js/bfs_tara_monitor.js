@@ -27,7 +27,7 @@ export function renderKernels(body, info, data) {
              element("span", "color:#a9bad8", view.detail));
   if (view.chosen) {
     const note = element("div", "color:#b9c7e6;line-height:1.5;margin-top:4px");
-    note.append(element("span", `font-weight:600;color:${view.chosen.full ? "#4fe3ce" : "#ffb35c"}`, view.chosen.full ? "Full attention. " : "Approximate attention. "),
+    note.append(element("span", `font-weight:600;color:${view.chosen.full ? "#4fe3ce" : "#ffb35c"}`, view.chosen.full ? "Full (dense) attention. " : "Sparse (approximate) attention. "),
                 "This kernel was set on the node, so the others were not measured. Use auto to compare them.");
     return body.replaceChildren(top, note);
   }
@@ -40,8 +40,8 @@ export function renderKernels(body, info, data) {
     const track = element("span", "height:7px;background:#18223c;border-radius:4px;overflow:hidden");
     track.append(element("span", `display:block;height:100%;border-radius:4px;width:${k.width}%;background:${k.used ? "#4fe3ce" : "#4d6194"}`));
     row.append(element("span", "white-space:nowrap", `${k.used ? "✓ " : ""}${k.name}`), track,
-               Object.assign(element("span", `font-size:10px;font-weight:600;color:${k.full ? "#4fe3ce" : "#ffb35c"}`, k.full ? "full" : "approximate"),
-                 { title: k.full ? "Computes the whole attention." : "Skips part of the attention: the result changes." }),
+               Object.assign(element("span", `font-size:10px;font-weight:600;color:${k.full ? "#4fe3ce" : "#ffb35c"}`, k.full ? "full" : "sparse"),
+                 { title: k.full ? "Full (dense): computes the whole attention." : "Sparse (approximate): skips part of the attention, so the result changes." }),
                element("span", "text-align:right;font-variant-numeric:tabular-nums", k.time),
                element("span", "text-align:right;font-variant-numeric:tabular-nums", k.memory));
     return row;
@@ -54,6 +54,129 @@ export function renderKernels(body, info, data) {
     return row;
   });
   body.replaceChildren(top, head, ...rows, ...missing);
+}
+// Inference metrics: time and memory of the sampler run.
+export function duration(seconds) {
+  if (seconds == null) return "–";
+  if (seconds < 59.95) return `${seconds.toFixed(1)} s`;
+  const whole = Math.round(seconds), h = Math.floor(whole / 3600), m = Math.floor(whole / 60) % 60;
+  return h ? `${h} h ${m} min` : `${m} min ${whole % 60} s`;
+}
+export function metricsView(run, elapsed = run.elapsed) {
+  const gb = bytes => (bytes / 1024 ** 3).toFixed(1), memory = (used, total) => used == null ? "–" : `${gb(used)} / ${gb(total)} GB`;
+  const running = run.state === "running", left = run.steps - run.step;
+  // Time since the last step counts toward the current one.
+  const eta = running && run.step_seconds != null ? Math.max(0, left * run.step_seconds - (elapsed - run.elapsed)) : null;
+  return {
+    status: running ? (run.step ? `Step ${run.step} of ${run.steps} done` : "Loading and first step") : run.state === "finished" ? "✓ Finished" : "Stopped",
+    size: run.width ? `${run.width}×${run.height} · ${run.frames} frames · ${run.video_seconds.toFixed(1)} s` : "",
+    cells: [
+      ["Total time", duration(elapsed), "The whole sampler run, with model loading. Text encoding and video decoding are not included."],
+      running ? ["Time left", eta == null ? "–" : `~${duration(eta)}`, "Estimate from the average step."]
+              : ["Per second of video", run.state === "finished" && run.video_seconds ? duration(run.elapsed / run.video_seconds) : "–", "Total time divided by the length of the video."],
+      ["Per step", duration(run.step_seconds), "Average without the first step."],
+      ["First step", duration(run.first_step), "Slower: it also loads the model and measures the kernels."],
+      ["Peak VRAM", memory(run.vram, run.vram_total), "Highest use of the whole GPU, other programs included. ComfyUI keeps models loaded while there is room, so a high value is normal."],
+      ["Peak RAM", memory(run.ram, run.ram_total), "Highest use of system memory, other programs included."],
+    ],
+  };
+}
+const attentionKind = name => isSparse(name) ? "sparse, approximate" : "full, dense";
+// Attention kernels that ran, by share of the calls: sparse attention can cover only some blocks and steps.
+export function attentionText(run, short = false) {
+  const all = run.attention || [], total = all.reduce((a, [, n]) => a + n, 0);
+  return all.map(([name, n]) => `${name} (${short ? attentionKind(name).split(",")[0] : attentionKind(name)})${all.length > 1 ? ` ${Math.round(100 * n / total)}%` : ""}`).join(" + ");
+}
+// Markdown text: a title and a code block, so the columns stay aligned.
+export function metricsText(run, sync) {
+  const view = metricsView(run), cell = name => view.cells.find(c => c[0] === name)?.[1], s = run.settings || {}, extra = [];
+  if (s.blocks && (s.blocks[0] > 0 || s.blocks[1] < 49)) extra.push(`blocks ${s.blocks[0]}-${s.blocks[1]}`);
+  if (s.reference_token_drop) extra.push(`token drop ${s.reference_token_drop}`);
+  if (s.structure_guidance > 1) extra.push(`structure guidance ${s.structure_guidance}`);
+  const rows = [
+    ["Video", view.size], ["GPU", (run.gpu || "").replace(/^NVIDIA (GeForce )?/, "")],
+    ["Total time", `${cell("Total time")}${run.state === "finished" && run.video_seconds ? ` (${cell("Per second of video")} per second of video)` : ""}`],
+    ["Steps", `${run.step} of ${run.steps}, ${cell("Per step")} each (first ${cell("First step")})`],
+    ["Peak VRAM", run.vram == null ? "" : cell("Peak VRAM")], ["Peak RAM", run.ram == null ? "" : cell("Peak RAM")],
+    ["Attention", attentionText(run)],
+    ["Guide sync", sync ? `${sync.before}% -> ${sync.after}% on the right moment` : ""],
+    ["TARA", s.strength == null ? "" : [`strength ${s.strength}`, s.reference_mode, `mass ${s.reference_mass}`, `sparse ${s.sparse_attention}`, ...extra].join(", ")],
+    ["Version", run.package],
+  ].filter(([, value]) => value);
+  return `**TARA-H3 · Inference metrics**${run.state === "finished" ? "" : ` (${run.state})`}\n\`\`\`\n${rows.map(([name, value]) => name.padEnd(12) + value).join("\n")}\n\`\`\``;
+}
+export async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* only allowed on localhost and https */ }
+  const area = Object.assign(document.createElement("textarea"), { value: text, style: "position:fixed;opacity:0" });
+  document.body.append(area); area.select();
+  try { return document.execCommand("copy"); } finally { area.remove(); }
+}
+export function renderMetrics(body, info, run, elapsed, previous) {
+  const view = metricsView(run, elapsed);
+  info.textContent = view.status;
+  const cells = element("div", "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px");
+  cells.append(...view.cells.map(([name, value, help]) => {
+    const cell = element("div", "background:#111a31;border-radius:8px;padding:5px 9px;white-space:nowrap;overflow:hidden");
+    cell.title = help;
+    cell.append(element("div", "color:#8ea3d8;font-size:10px", name),
+                element("div", "color:#fff;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums", value));
+    return cell;
+  }));
+  const line = text => element("div", "color:#8ea3d8;font-size:10px;margin-top:6px;height:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis", text);
+  const attention = attentionText(run, true);
+  body.replaceChildren(cells, line(view.size), line(attention && `Attention: ${attention}`), line(previous ? `Previous run: ${duration(previous.elapsed)}${previous.width ? ` · ${metricsView(previous).size}` : ""}` : ""));
+}
+// Block activity: one column per block, updated while the model runs.
+export function addBlocks(state, data) {
+  if (state.total !== data.total) state.values = {};
+  if (data.state === "start") state.fresh = new Set();
+  state.total = data.total; state.range = data.range; state.running = data.state !== "end";
+  for (const [block, ...values] of data.blocks) { state.values[block] = values; state.fresh.add(block); state.current = block; }
+  if (!state.running) state.current = null;
+}
+export function blocksView(state) {
+  const measured = Object.entries(state.values || {}).map(([block, v]) => ({ block: Number(block), share: v[1], before: v[2], after: v[3] }));
+  const most = Math.max(...measured.map(b => b.share), 1e-6), best = pick => measured.reduce((a, b) => a && pick(a) >= pick(b) ? a : b, null);
+  return {
+    columns: Array.from({ length: state.total || 50 }, (_, i) => {
+      const b = measured.find(m => m.block === i), off = state.range ? i < state.range[0] || i > state.range[1] : false;
+      return { off, current: state.current === i, old: Boolean(state.running && b && !state.fresh.has(i)),
+               height: b && !off ? Math.max(4, 100 * b.share / most) : 0, before: b && !off ? b.before : null, after: b && !off ? b.after : null,
+               help: off ? `Block ${i}: TARA is off here` : !b ? `Block ${i}: waiting` :
+                 `Block ${i}: ${Math.round(100 * b.share)}% of its attention on the guide. On the right moment: ${Math.round(100 * b.before)}% without TARA, ${Math.round(100 * b.after)}% with TARA (${b.after >= b.before ? "+" : ""}${Math.round(100 * (b.after - b.before))})` };
+    }),
+    text: measured.length ? `Looks at the guide most: block ${best(b => b.share).block}. Helped most by TARA: block ${best(b => b.after - b.before).block}.` : "",
+  };
+}
+export function renderBlocks(body, info, state) {
+  const view = blocksView(state);
+  info.textContent = state.current != null ? `Block ${state.current} of ${state.total - 1}` : state.running ? "Running" : "✓ Finished";
+  if (!body.columns || body.columns.length !== view.columns.length) {
+    const row = (height, extra = "") => element("div", `display:grid;grid-template-columns:repeat(${view.columns.length},1fr);gap:1px;height:${height}px;${extra}`);
+    const label = (text, color) => element("div", `color:${color};font-size:10px;line-height:13px;margin-top:4px`, text);
+    const bars = row(44, "align-items:end"), before = row(12), after = row(12), axis = row(12, "color:#7186b5;font-size:9px;margin-top:2px");
+    body.columns = view.columns.map((_, i) => {
+      const slot = element("div", "height:100%;display:flex;align-items:end;border-radius:2px"), bar = element("div", "width:100%;border-radius:2px 2px 0 0;transition:height .25s");
+      const a = element("div", "border-radius:2px;transition:background .25s"), b = element("div", "border-radius:2px;transition:background .25s");
+      slot.append(bar); bars.append(slot); before.append(a); after.append(b);
+      axis.append(element("span", "width:0;white-space:nowrap", i % 10 === 0 ? `B${String(i).padStart(2, "0")}` : ""));
+      return { slot, bar, a, b };
+    });
+    body.note = element("div", "color:#a9bad8;font-size:10px;margin-top:4px;height:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis");
+    body.replaceChildren(label("Attention on the guide", "#dce6ff"), bars, label("On the right moment, without TARA", "#ff9a6b"), before,
+                         label("On the right moment, with TARA", "#4fe3ce"), after, axis, body.note);
+  }
+  const heat = (rgb, value) => value == null ? "#18223c" : `rgba(${rgb},${(.12 + .88 * value).toFixed(2)})`;
+  view.columns.forEach((c, i) => {
+    const { slot, bar, a, b } = body.columns[i];
+    slot.title = a.title = b.title = c.help;
+    slot.style.background = c.current ? "#ffffff40" : c.off ? "transparent" : "#131c33";
+    bar.style.height = `${c.height}%`; bar.style.background = c.current ? "#fff" : "#6f8cff";
+    a.style.background = c.off ? "#10172a" : heat("255,154,107", c.before); b.style.background = c.off ? "#10172a" : heat("79,227,206", c.after);
+    // Values of the previous step stay visible, dimmed, until this step reaches the block.
+    for (const part of [bar, a, b]) part.style.opacity = c.old ? .45 : 1;
+  });
+  body.note.textContent = view.text;
 }
 // Live view: where each moment of the output looks in the guide, without TARA and with it.
 export function liveView(state) {
@@ -118,6 +241,53 @@ app.registerExtension({
       kernelName.textContent = "TARA · Kernel speed"; kernelInfo.style.color = "#8ea3d8";
       kernelTitle.append(kernelName, kernelInfo); kernelHost.append(kernelTitle, kernelBody);
       kernelBody.textContent = "The first run measures every kernel on this GPU and picks the fastest one.";
+      const metricsHost = document.createElement("div"), metricsTitle = document.createElement("div"), metricsBody = document.createElement("div");
+      metricsHost.style.cssText = kernelHost.style.cssText; metricsTitle.style.cssText = kernelTitle.style.cssText;
+      const metricsName = document.createElement("b"), metricsInfo = document.createElement("span");
+      metricsName.textContent = "TARA · Inference metrics"; metricsInfo.style.cssText = "color:#8ea3d8;margin-left:auto";
+      const copy = element("button", "display:none;background:none;border:0;padding:0 2px;color:#8ea3d8;cursor:pointer;margin-left:8px;line-height:0");
+      const icon = shape => `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${shape}</svg>`;
+      const icons = { copy: icon('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>'), done: icon('<path d="M5 13l5 5L20 7"/>'), failed: icon('<path d="M6 6l12 12M18 6L6 18"/>') };
+      copy.innerHTML = icons.copy; copy.ariaLabel = "Copy metrics";
+      copy.type = "button"; copy.title = "Copy metrics";
+      copy.addEventListener("pointerdown", e => e.stopPropagation());
+      copy.addEventListener("click", async e => {
+        e.stopPropagation();
+        const shown = liveView(live), ok = await copyText(metricsText(run, shown.ready ? shown : null));
+        copy.innerHTML = ok ? icons.done : icons.failed; copy.style.color = ok ? "#4fe3ce" : "#ff9a6b";
+        setTimeout(() => { copy.innerHTML = icons.copy; copy.style.color = "#8ea3d8"; }, 1500);
+      });
+      metricsTitle.append(metricsName, metricsInfo, copy); metricsHost.append(metricsTitle, metricsBody);
+      metricsBody.textContent = "Time and memory appear here during the next run.";
+      let run = null, previousRun = null, runAt = 0, clock = 0, showMetrics = false;
+      function drawMetrics() {
+        if (!run || !showMetrics) return;
+        const waited = run.state === "running" ? (performance.now() - runAt) / 1000 : 0;
+        copy.style.display = run.state === "running" ? "none" : "";
+        renderMetrics(metricsBody, metricsInfo, run, run.elapsed + waited, previousRun);
+      }
+      function updateMetrics(data) {
+        if (data.state === "running" && data.step === 0 && run?.state === "finished") previousRun = run;
+        run = data; runAt = performance.now();
+        clearInterval(clock);
+        if (data.state === "running" && !removed) clock = setInterval(drawMetrics, 500);
+        drawMetrics();
+      }
+      const blocksHost = document.createElement("div"), blocksTitle = document.createElement("div"), blocksBody = document.createElement("div");
+      blocksHost.style.cssText = kernelHost.style.cssText; blocksTitle.style.cssText = kernelTitle.style.cssText;
+      const blocksName = document.createElement("b"), blocksInfo = document.createElement("span"), blocks = { values: {}, fresh: new Set() };
+      blocksName.textContent = "TARA · Block activity"; blocksInfo.style.color = "#8ea3d8";
+      blocksTitle.append(blocksName, blocksInfo); blocksHost.append(blocksTitle, blocksBody);
+      blocksBody.textContent = "Each block of the model lights up here while it runs.";
+      let showBlocks = false, asked = false;
+      // The server measures the blocks only while this switch is on.
+      function askBlocks() {
+        if (!showBlocks && !asked) return;
+        asked = showBlocks;
+        api.fetchApi("/bfs/tara/block_activity", { method: "POST", headers: { "Content-Type": "application/json" },
+                     body: JSON.stringify({ node: String(node.id), on: showBlocks }) }).catch(() => {});
+      }
+      api.addEventListener("execution_start", askBlocks);
       const lanes = [["before", "native", "#ff9a6b"], ["after", "tara", "#4fe3ce"]];
       let raf = 0, removed = false, last = 0, visible = true;
       const live = { moments: {}, windows: {} }, find = name => host.querySelector("." + name);
@@ -175,6 +345,8 @@ app.registerExtension({
       }
       const panel={update(data){
         if(data.phase === "kernels") return renderKernels(kernelBody, kernelInfo, data);
+        if(data.phase === "blocks") { addBlocks(blocks, data); if (showBlocks) renderBlocks(blocksBody, blocksInfo, blocks); return; }
+        if(data.phase === "metrics") return updateMetrics(data);
         if(data.phase === "guide") {
           live.moments={}; live.windows={}; running=true;
           for (const strip of host.querySelectorAll(".guide")) strip.replaceChildren(...data.thumbnails.filter((_,i)=>i%2===0)
@@ -193,11 +365,27 @@ app.registerExtension({
       node.properties ??= {};
       const toggle=node.addWidget("toggle", "Show TARA preview", true, value => setVisible(value),
                                   {serialize:false});
+      const metricsToggle=node.addWidget("toggle", "Show inference metrics", false, value => setMetrics(value),
+                                         {serialize:false});
+      const blocksToggle=node.addWidget("toggle", "Show block activity", false, value => setBlocks(value),
+                                        {serialize:false});
       const kernelWidget=node.addDOMWidget("tara_kernel_speed","div",kernelHost,
           {serialize:false,hideOnZoom:false,getMinHeight:()=>visible ? 184 : 0,getMaxHeight:()=>visible ? 184 : 0});
       const kernelComputeSize=kernelWidget.computeSize;
       kernelWidget.computeSize=function(...args){
         return visible ? (kernelComputeSize?.apply(this,args) ?? [390,184]) : [0,-4];
+      };
+      const metricsWidget=node.addDOMWidget("tara_inference_metrics","div",metricsHost,
+          {serialize:false,hideOnZoom:false,getMinHeight:()=>showMetrics ? 236 : 0,getMaxHeight:()=>showMetrics ? 236 : 0});
+      const metricsComputeSize=metricsWidget.computeSize;
+      metricsWidget.computeSize=function(...args){
+        return showMetrics ? (metricsComputeSize?.apply(this,args) ?? [390,236]) : [0,-4];
+      };
+      const blocksWidget=node.addDOMWidget("tara_block_activity","div",blocksHost,
+          {serialize:false,hideOnZoom:false,getMinHeight:()=>showBlocks ? 206 : 0,getMaxHeight:()=>showBlocks ? 206 : 0});
+      const blocksComputeSize=blocksWidget.computeSize;
+      blocksWidget.computeSize=function(...args){
+        return showBlocks ? (blocksComputeSize?.apply(this,args) ?? [390,206]) : [0,-4];
       };
       const monitor=node.addDOMWidget("tara_policy_monitor","div",host,
           {serialize:false,hideOnZoom:false,getMinHeight:()=>visible ? 408 : 0,
@@ -216,11 +404,31 @@ app.registerExtension({
         kernelWidget.hidden=!visible;
         cancelAnimationFrame(raf);
         if(visible && !removed) raf=requestAnimationFrame(draw);
-        if(resize){
-          const size=node.computeSize();
-          node.setSize([Math.max(node.size[0],390),size[1]]);
-          node.setDirtyCanvas(true,true);
-        }
+        if(resize) fit();
+      }
+      function setMetrics(value, resize=true){
+        showMetrics=Boolean(value);
+        node.properties.tara_inference_metrics=showMetrics;
+        metricsToggle.value=showMetrics;
+        metricsHost.style.display=showMetrics ? "" : "none";
+        metricsWidget.hidden=!showMetrics;
+        drawMetrics();
+        if(resize) fit();
+      }
+      function setBlocks(value, resize=true){
+        showBlocks=Boolean(value);
+        node.properties.tara_block_activity=showBlocks;
+        blocksToggle.value=showBlocks;
+        blocksHost.style.display=showBlocks ? "" : "none";
+        blocksWidget.hidden=!showBlocks;
+        askBlocks();
+        if(showBlocks && blocks.total) renderBlocks(blocksBody,blocksInfo,blocks);
+        if(resize) fit();
+      }
+      function fit(){
+        const size=node.computeSize();
+        node.setSize([Math.max(node.size[0],390),size[1]]);
+        node.setDirtyCanvas(true,true);
       }
       const configured=node.onConfigure;
       node.onConfigure=function(){
@@ -230,12 +438,16 @@ app.registerExtension({
         if(sparse && !["auto","use connected","off (dense)"].includes(sparse.value)) sparse.value="auto";
         for(const [id,p] of panels) if(p===panel) panels.delete(id);
         panels.set(String(node.id),panel);
+        setMetrics(node.properties.tara_inference_metrics === true, false);
+        setBlocks(node.properties.tara_block_activity === true, false);
         setVisible(node.properties.bfs_tara_preview !== false);
         return r;
       };
       node.setSize([Math.max(node.size[0],390),Math.max(node.size[1],880)]);
       const remove=node.onRemoved;
-      node.onRemoved=function(){ removed=true;cancelAnimationFrame(raf);for(const [id,p] of panels) if(p===panel) panels.delete(id);return remove?.apply(this,arguments); };
+      node.onRemoved=function(){ removed=true;cancelAnimationFrame(raf);clearInterval(clock);api.removeEventListener("execution_start",askBlocks);for(const [id,p] of panels) if(p===panel) panels.delete(id);return remove?.apply(this,arguments); };
+      setMetrics(node.properties.tara_inference_metrics === true, false);
+      setBlocks(node.properties.tara_block_activity === true, false);
       setVisible(node.properties.bfs_tara_preview !== false, false);
       return result;
     };

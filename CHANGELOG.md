@@ -2,6 +2,15 @@
 
 All notable changes to **ComfyUI-BFSNodes** are documented in this file.
 
+## [1.125.4] - 2026-12-26
+
+### Added
+- **Show inference metrics** on the TARA node (off by default): total time, time per step, time left, peak VRAM and RAM, and the attention that really ran. A copy icon copies them as text with the TARA settings (TARA-H3 v0.8.5).
+- **Show block activity** on the TARA node (off by default): the 50 blocks of H3 live, with how much each one looks at the guide and at the right moment, without and with TARA. The video does not change.
+
+### Changed
+- The TARA *Kernel speed* panel labels each kernel "full" or "sparse".
+
 ## [1.125.3] - 2026-12-26
 
 ### Changed

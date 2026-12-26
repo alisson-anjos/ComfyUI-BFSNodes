@@ -16,6 +16,8 @@ try:
     from . import minimax_h3_temporal_kitchen as kitchen
     from . import minimax_h3_temporal_sol as sol
     from . import minimax_h3_sparse_compat as sparse_compat
+    from . import minimax_h3_run_metrics as run_metrics
+    from . import minimax_h3_block_activity as block_activity
     from . import minimax_h3_token_drop as token_drop
     from . import minimax_h3_temporal_augmented as augmented
 except ImportError:
@@ -26,6 +28,8 @@ except ImportError:
     import minimax_h3_temporal_kitchen as kitchen
     import minimax_h3_temporal_sol as sol
     import minimax_h3_sparse_compat as sparse_compat
+    import minimax_h3_run_metrics as run_metrics
+    import minimax_h3_block_activity as block_activity
     import minimax_h3_token_drop as token_drop
     import minimax_h3_temporal_augmented as augmented
 try:
@@ -318,14 +322,19 @@ def _is_kernel_error(exc):
     return isinstance(exc, (ImportError, RuntimeError, OSError)) or type(exc).__module__.startswith('triton')
 
 
-def attention_override(ctx, previous=None, backend=BACKENDS[1], plan=None, log_first=False, sparse_patch=None, dense_backend=None, reference_biases=None, blocks=(0, 10**6), failed=None, auto_sparse=False, auto_dense=False, report=None, live=None):
+def attention_override(ctx, previous=None, backend=BACKENDS[1], plan=None, log_first=False, sparse_patch=None, dense_backend=None, reference_biases=None, blocks=(0, 10**6), failed=None, auto_sparse=False, auto_dense=False, report=None, live=None, activity=None, used=None):
+    used = {} if used is None else used
+    def count(name):  # which attention really ran, for the metrics
+        used[name] = used.get(name, 0)+1
     first=[log_first]
     failed = set() if failed is None else failed
     def partitions(q, k, v, biases=None, kind=None):
         kind = kind or backend
         if kind in (BACKENDS[4], AUTO) and fused is not None and 'fused' not in failed and not biases:
             try:
-                return fused.attention(q,k,v,plan,ctx.strength,ctx.window,ctx.falloff,ctx.cap)
+                out = fused.attention(q,k,v,plan,ctx.strength,ctx.window,ctx.falloff,ctx.cap)
+                count('sage fused')
+                return out
             except Exception as exc:
                 if not _is_kernel_error(exc):
                     raise
@@ -334,7 +343,9 @@ def attention_override(ctx, previous=None, backend=BACKENDS[1], plan=None, log_f
         extra = {'reference_biases': biases} if biases else {}
         if kind in (BACKENDS[3], BACKENDS[4], AUTO) and 'sage' not in failed:
             try:
-                return fast.attention(q,k,v,plan,flash=fast.sage_with_lse,**extra)
+                out = fast.attention(q,k,v,plan,flash=fast.sage_with_lse,**extra)
+                count('sage partitions')
+                return out
             except Exception as exc:
                 if not _is_kernel_error(exc):
                     raise
@@ -342,13 +353,17 @@ def attention_override(ctx, previous=None, backend=BACKENDS[1], plan=None, log_f
                 print(f'[TARA-H3] sage partitions failed ({exc}); falling back to flash partitions.',flush=True)
         if 'flash' not in failed:
             try:
-                return fast.attention(q,k,v,plan,**extra)
+                out = fast.attention(q,k,v,plan,**extra)
+                count('flash partitions')
+                return out
             except Exception as exc:
                 if not _is_kernel_error(exc):
                     raise
                 failed.add('flash')
                 print(f'[TARA-H3] flash partitions failed ({exc}); falling back to efficient partitions.',flush=True)
-        return fast.attention(q,k,v,plan,flash=fast.efficient_with_lse,**extra)
+        out = fast.attention(q,k,v,plan,flash=fast.efficient_with_lse,**extra)
+        count('efficient partitions')
+        return out
     def override(original, q, k, v, heads, mask=None, skip_reshape=False, skip_output_reshape=False, **kwargs):
         # Token refiner and other attention paths retain their original backend.
         n = q.shape[-2] if skip_reshape else q.shape[1]
@@ -459,6 +474,13 @@ def attention_override(ctx, previous=None, backend=BACKENDS[1], plan=None, log_f
                 failed.add('live')
                 live.parts.clear()
                 print(f'[TARA-H3] live view skipped: {exc}',flush=True)
+        if activity is not None and 'activity' not in failed and getattr(plan, 'frame_times', None):
+            try:
+                activity.add(block,q,k,plan,ctx.strength,ctx.window,ctx.falloff,ctx.cap,
+                             float(getattr(plan,'mass_log',0.0)) if preserve_plan(plan) else 0.0)
+            except Exception as exc:  # the view must never stop a generation
+                failed.add('activity')
+                print(f'[TARA-H3] block activity skipped: {exc}',flush=True)
         if plan is not None:
             try:
                 plan._current_block = block
@@ -487,6 +509,9 @@ def attention_override(ctx, previous=None, backend=BACKENDS[1], plan=None, log_f
                                    '(Triton + SageAttention, head dim 128); use bias only or turn token drop off.')
             if out is None:
                 out = augmented.attention(q,k,v,plan)
+                count('flash augmented')
+            else:
+                count('sage fused')
         elif chosen == SOL_BACKEND:
             is_spark = sparse_compat.is_spark(sparse_patch)
             preserve_mass = bool(getattr(plan, 'preserve_mass', False))
@@ -500,9 +525,11 @@ def attention_override(ctx, previous=None, backend=BACKENDS[1], plan=None, log_f
                     print(f'[TARA-H3] sol-attn ACTIVE: tau={sparse_patch.tau}{mode_tag}, exact conditioning keys, {passes} attention pipeline pass(es).',flush=True)
                 plan._sol_active_logged = True
             out = sparse_attention()
+            count(sparse_name)
         elif chosen == KITCHEN_FULL:
             try:
                 out = kitchen_full()
+                count(KITCHEN_FULL)
             except Exception as exc:
                 if not _is_kernel_error(exc):
                     raise
@@ -512,6 +539,7 @@ def attention_override(ctx, previous=None, backend=BACKENDS[1], plan=None, log_f
                 out = partitions(q,k,v,kind=BACKENDS[4])
         elif chosen == BACKENDS[2]:
             out = kitchen.attention(q,k,v,plan,ctx)
+            count('comfy kitchen')
         elif chosen == AUTO:
             out = None
             if 'kitchen' not in failed:
@@ -523,10 +551,13 @@ def attention_override(ctx, previous=None, backend=BACKENDS[1], plan=None, log_f
                     failed.add('kitchen')
             if out is None:
                 out = partitions(q,k,v,kind=chosen)
+            else:
+                count('comfy kitchen')
         elif chosen in (BACKENDS[0], BACKENDS[3], BACKENDS[4]):
             out = partitions(q,k,v,kind=chosen)
         else:
             out = core.attention(q,k,v,ctx)
+            count(chosen)
         if timing:
             if q.is_cuda: torch.cuda.synchronize(q.device)
             print(f'[TARA-H3] first attention finished in {time.perf_counter()-started:.3f}s',flush=True)
@@ -562,7 +593,7 @@ def patch_temporal_model(model, video_index=1, strength=2.0, window=0.2, falloff
                          structure_guidance=1.0, structure_sigma_min=0.0, bias_block_start=0, bias_block_end=10**6, bias_sigma_min=0.0,
                          strength_scale=STRENGTH_SCALES[0], token_drop_share=0.0, reference_frames=None,
                          reference_mode=REFERENCE_MODES[0], reference_mass=1.0,
-                         sparse_attention=SPARSE_MODES[1]):
+                         sparse_attention=SPARSE_MODES[1], watched=None):
     if sparse_attention not in SPARSE_MODES: raise ValueError('Unknown sparse_attention mode')
     if not 0.0 <= token_drop_share < 1.0: raise ValueError('reference_token_drop must be in [0, 1)')
     if token_drop_share > 0 and reference_frames is None:
@@ -629,6 +660,7 @@ def patch_temporal_model(model, video_index=1, strength=2.0, window=0.2, falloff
     drop_cache = {}
     failed_backends = set()
     live = probe.Probe()
+    used = {}
     if token_drop_share > 0:
         token_drop.install_gather(net)
 
@@ -801,12 +833,16 @@ def patch_temporal_model(model, video_index=1, strength=2.0, window=0.2, falloff
             reference_biases=list(reference_biases or [])+t_hit[2]
             if active_backend not in (BACKENDS[3], BACKENDS[4], AUTO):active_backend=BACKENDS[0]
             if not logged[0]:print('[TARA-H3 token weights] ACTIVE: prompt text-key logit gains, Flash Partitions; visual rows unchanged.',flush=True)
+        activity = None
         if float(args['timestep'].flatten()[0]) >= bias_sigma_min:
+            if telemetry and watched and watched() and bias_strength and cap and 'activity' not in failed_backends:
+                activity = block_activity.Activity(telemetry, len(net.blocks), bias_block_start, bias_block_end)
             to['optimized_attention_override'] = attention_override(ctx,reference_biases=reference_biases, previous=incoming, backend=active_backend, plan=plan, log_first=not logged[0], sparse_patch=sparse_patch, dense_backend=dense_backend,
                                                                     blocks=(bias_block_start, bias_block_end), failed=failed_backends,
                                                                     auto_sparse=sparse_attention == SPARSE_MODES[0],
                                                                     auto_dense=backend == AUTO, report=telemetry,
-                                                                    live=live if telemetry and 'live' not in failed_backends else None)
+                                                                    live=live if telemetry and 'live' not in failed_backends else None,
+                                                                    activity=activity, used=used)
         copied = dict(args, c=dict(conds, minimax_payload=dict(payload, layout=model_native if native_rope else layout), transformer_options=to))
         if not logged[0]:
             rows = int(source.sum()) // max(frames, 1)
@@ -832,6 +868,12 @@ def patch_temporal_model(model, video_index=1, strength=2.0, window=0.2, falloff
         started=time.perf_counter()
         result=previous(model_function, copied) if previous else model_function(copied['input'], copied['timestep'], **copied['c'])
         sigma=float(args['timestep'].flatten()[0])
+        if activity is not None and 'activity' not in failed_backends:
+            try:
+                activity.finish()
+            except Exception as exc:
+                failed_backends.add('activity')
+                print(f'[TARA-H3] block activity skipped: {exc}',flush=True)
         if structure_guidance > 1.0 and sigma >= structure_sigma_min:
             # Second pass without the motion video and without the temporal patch (no source rows to bias).
             f_key = id(native)
@@ -863,6 +905,10 @@ def patch_temporal_model(model, video_index=1, strength=2.0, window=0.2, falloff
         return result
 
     patched.set_model_unet_function_wrapper(wrapper)
+    run_metrics.install(patched, telemetry, used, dict(
+        strength=strength, reference_mode=reference_mode, reference_mass=reference_mass, attention_backend=backend,
+        sparse_attention=sparse_attention, blocks=[bias_block_start, min(bias_block_end, len(getattr(net, 'blocks', ()))-1)],
+        reference_token_drop=token_drop_share, structure_guidance=structure_guidance))
     patched.model_options[MARKER] = dict(version=core.VERSION, video_index=video_index, backend=backend, **cfg)
     return patched
 
@@ -927,7 +973,8 @@ class BFSMiniMaxH3NativeTemporal:
                                      bias_block_start=bias_block_start, bias_block_end=bias_block_end, bias_sigma_min=bias_sigma_min,
                                      strength_scale=strength_scale, token_drop_share=reference_token_drop,
                                      reference_frames=reference_frames, reference_mode=reference_mode, reference_mass=reference_mass,
-                                     sparse_attention=sparse_attention),)
+                                     sparse_attention=sparse_attention,
+                                     watched=lambda: str(unique_id) in block_activity.WATCHED),)
 
 NODE_CLASS_MAPPINGS = {'BFSMiniMaxH3NativeTemporal': BFSMiniMaxH3NativeTemporal}
 NODE_DISPLAY_NAME_MAPPINGS = {'BFSMiniMaxH3NativeTemporal': 'BFS MiniMax H3 TARA - Native Temporal Alignment'}
