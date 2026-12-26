@@ -2,6 +2,11 @@
 
 All notable changes to **ComfyUI-BFSNodes** are documented in this file.
 
+## [1.125.1] - 2026-12-26
+
+### Fixed
+- **BFS MiniMax H3 TARA - Native Temporal Alignment** no longer stops with "Use only one Model Sparse Attention node" when several are connected. It uses the last one, ignores the others and says so in the log (TARA-H3 v0.8.2).
+
 ## [1.125.0] - 2026-12-26
 
 ### Changed

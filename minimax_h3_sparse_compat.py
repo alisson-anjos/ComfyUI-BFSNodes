@@ -21,20 +21,35 @@ def official_sparse_module(obj):
     return leaf == 'nodes_sparse_attention' or leaf.endswith('.nodes_sparse_attention')
 
 
+_warned = set()
+
+
+def sparse_patches(override):
+    """The sparse nodes stacked on this hook, last connected first, and what is under them."""
+    patches = []
+    while override is not None and official_sparse_module(override):
+        if not getattr(override, '__qualname__', '').endswith('make_attention_override.<locals>.override'):
+            raise ValueError('Unsupported sparse attention wrapper for native temporal alignment.')
+        cells = inspect.getclosurevars(override).nonlocals
+        patch = cells.get('patch')
+        if patch is None or type(patch).__name__ != 'SparseAttnPatch' or not official_sparse_module(type(patch)):
+            raise ValueError('Unable to identify the official sparse attention patch.')
+        _validate_patch(patch)
+        # The node re-installs itself while sampling, so one node can appear more than once.
+        if not any(patch is seen for seen in patches):
+            patches.append(patch)
+        override = cells.get('previous')
+    return patches, override
+
+
 def unwrap_sol(override):
-    if override is None or not official_sparse_module(override):
-        return override, None
-    if not getattr(override, '__qualname__', '').endswith('make_attention_override.<locals>.override'):
-        raise ValueError('Unsupported sparse attention wrapper for native temporal alignment.')
-    cells = inspect.getclosurevars(override).nonlocals
-    patch = cells.get('patch')
-    if patch is None or type(patch).__name__ != 'SparseAttnPatch' or not official_sparse_module(type(patch)):
-        raise ValueError('Unable to identify the official sparse attention patch.')
-    _validate_patch(patch)
-    parent = cells.get('previous')
-    if parent is not None and official_sparse_module(parent):
-        raise ValueError('Use only one Model Sparse Attention node with native temporal alignment.')
-    return parent, patch
+    """Use the last Model Sparse Attention node; extra ones are ignored with one log line."""
+    patches, parent = sparse_patches(override)
+    if len(patches) > 1 and len(patches) not in _warned:
+        _warned.add(len(patches))
+        print(f'[TARA-H3] {len(patches)} Model Sparse Attention nodes are connected to this model; '
+              'using the last one and ignoring the others. You can remove the extra nodes.', flush=True)
+    return parent, (patches[0] if patches else None)
 
 
 def without_owned_blocks(options, patch):
@@ -43,10 +58,11 @@ def without_owned_blocks(options, patch):
         return options
     if patch is None:
         raise ValueError('Remove VSA and other attention/block replacement patches before native temporal alignment.')
+    owners = [patch, *sparse_patches(options.get('optimized_attention_override'))[0]]
     for callback in blocks.values():
         if (not official_sparse_module(callback) or
                 not getattr(callback, '__qualname__', '').endswith('make_h3_block_patch.<locals>.block_patch') or
-                inspect.getclosurevars(callback).nonlocals.get('patch') is not patch):
+                not any(inspect.getclosurevars(callback).nonlocals.get('patch') is owner for owner in owners)):
             raise ValueError('Native temporal alignment conflicts with another attention/block replacement patch.')
     # A per-evaluation copy bypasses only this node's producer hooks. That native
     # producer has no temporal Q/K bias; leaving it installed would bypass TARA-H3.

@@ -146,3 +146,46 @@ def test_actual_comfy_sparse_factories_under_file_loader_name():
  assert compat.selection(options)==(None,patch)
  assert compat.without_owned_blocks(options,patch)['patches_replace']['dit']=={}
  assert options['patches_replace']['dit']
+
+
+def load_sparse_factories():
+ module='/opt/ComfyUI/comfy_extras/nodes_sparse_attention'
+ fixture=Path(__file__).parent/'fixtures/comfy_sparse_node_factories.py'
+ namespace={'__name__':module}
+ exec(compile(fixture.read_text(),str(fixture),'exec'),namespace)
+ def patch(**kw):
+  return namespace['SparseAttnPatch'](**{**dict(tau=1.3,topk_ratio=0.,vsa=False,sigma_start=1.,sigma_end=0.,min_tokens=12288,dense_blocks=set(),sink_conditioning='exact_kv_and_rows',extra_tokens=256,verbose=False),**kw})
+ return namespace,patch
+
+
+@pytest.mark.parametrize('block_owner',[0,1])
+def test_two_sparse_nodes_use_the_last_one_and_warn_once(capsys,block_owner):
+ compat._warned.clear()
+ ns,make=load_sparse_factories()
+ first,last=make(tau=1.),make(tau=2.)
+ dense=lambda *a,**k:None
+ override=ns['make_attention_override'](last,ns['make_attention_override'](first,dense))
+ block=ns['make_h3_block_patch'](SimpleNamespace(),0,(first,last)[block_owner])
+ options={'optimized_attention_override':override,'patches_replace':{'dit':{('double_block',0):block}}}
+ for _ in range(3):
+  parent,patch=compat.selection(options)
+  assert parent is dense and patch is last
+  assert compat.without_owned_blocks(options,patch)['patches_replace']['dit']=={}
+ assert capsys.readouterr().out.count('2 Model Sparse Attention nodes')==1
+ foreign=ns['make_h3_block_patch'](SimpleNamespace(),0,make())
+ with pytest.raises(ValueError,match='another attention/block'):
+  compat.selection({**options,'patches_replace':{'dit':{'x':foreign}}})
+
+
+def test_one_sparse_node_installed_twice_is_not_reported_as_two(capsys):
+ compat._warned.clear()
+ ns,make=load_sparse_factories();patch=make()
+ override=ns['make_attention_override'](patch,ns['make_attention_override'](patch,None))
+ assert compat.selection({'optimized_attention_override':override})==(None,patch)
+ assert capsys.readouterr().out==''
+
+
+def test_vsa_under_another_sparse_node_is_still_rejected():
+ ns,make=load_sparse_factories()
+ override=ns['make_attention_override'](make(),ns['make_attention_override'](make(vsa=True),None))
+ with pytest.raises(ValueError,match='only sol-attn and spark-attn'):compat.selection({'optimized_attention_override':override})
