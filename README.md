@@ -206,6 +206,8 @@ Experimental temporal mode automatically recognizes **Model Attention Backend** 
 
 TARA kernel downloads, including **RTX4090 (SM89), H100 (SM90) and RTX5090 (SM120)**: [direct download table and setup checks](H3_NATIVE_TEMPORAL.md#kernel-downloads).
 
+[TARA attention kernels: speed and quality](docs/ATTENTION_KERNELS.md).
+
 [Animated TARA parameter guide](TARA_PARAMETERS.md): free window, falloff, strength and cap, with an offline interactive version.
 
 ### Native reference image preview (1.115.25)

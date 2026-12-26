@@ -58,8 +58,24 @@ def flash_with_lse(q,k,v):
 def sage_with_lse(q,k,v):
     # SageAttention returns the natural-log normalizer like FlashAttention (INT8 QK, ~sage dense accuracy).
     from sageattention import sageattn
-    out,lse=sageattn(q.contiguous(),k.contiguous(),v.contiguous(),tensor_layout='HND',return_lse=True)
+    try:
+        result=sageattn(q.contiguous(),k.contiguous(),v.contiguous(),tensor_layout='HND',return_lse=True)
+    except TypeError as exc:
+        raise RuntimeError(f'Installed sageattention does not support return_lse=True ({exc}); upgrade to SageAttention 2.x.') from exc
+    if not isinstance(result,(tuple,list)) or len(result)!=2 or result[1] is None:
+        raise RuntimeError('Installed sageattention ignored return_lse=True (did not return (out, lse)); upgrade to SageAttention 2.x.')
+    out,lse=result
     return out,lse.float()
+
+
+def efficient_with_lse(q,k,v):
+    # PyTorch Memory-Efficient (CUTLASS/xFormers) attention: supports SM 7.0+ (e.g. RTX 2080) and FP32/FP16/BF16.
+    if q.device.type!='cuda':
+        raise RuntimeError('Fast temporal attention requires CUDA. Choose flex backend for CPU.')
+    result=torch.ops.aten._scaled_dot_product_efficient_attention.default(
+        q.contiguous(),k.contiguous(),v.contiguous(),None,True,0.0,False)
+    # CUTLASS pads log_sumexp along query length to a multiple of 32; slice to exact query length.
+    return result[0],result[1][...,:q.shape[-2]].float()
 
 
 def merge(a,la,b,lb):
@@ -69,10 +85,16 @@ def merge(a,la,b,lb):
     return result.to(a.dtype),total
 
 
-def attention(q,k,v,plan,flash=flash_with_lse,frame_chunk=8,reference_biases=None):
+# Shot isolation (set per model call by TARA H3 Shot Isolation): latent-frame ranges [(first, last), ...]; generated frames
+# read the generated video only inside their own shot (other shots at weight `cross`). None keeps the plain behaviour.
+SHOTS={'ranges':None,'cross':0.0}
+
+
+def attention(q,k,v,plan,flash=flash_with_lse,frame_chunk=8,reference_biases=None,ref_key_masks=None):
     if q.shape[0]!=1 or q.shape[2]!=k.shape[2] or q.shape!=v.shape:
         raise ValueError('Fast native temporal attention currently requires one packed self-attention sequence')
-    if plan.cap==0 and not reference_biases:
+    shots=SHOTS['ranges'];cross=SHOTS['cross']
+    if plan.cap==0 and not reference_biases and not ref_key_masks and not shots:
         return flash(q,k,v)[0]
     out=torch.empty_like(q)
     sa,sb,ta,tb=plan.source_start,plan.source_stop,plan.target_start,plan.target_stop
@@ -81,12 +103,18 @@ def attention(q,k,v,plan,flash=flash_with_lse,frame_chunk=8,reference_biases=Non
         if hi>lo:out[:,:,lo:hi]=flash(q[:,:,lo:hi],k,v)[0]
     # Split non-motion keys at native image boundaries. Log gains can vary by
     # target query (tracked mask), while each partition retains an exact LSE.
-    cuts=sorted({0,sa,sb,k.shape[2],*[x for a,b,_ in (reference_biases or []) for x in (a,b)]})
+    cuts=sorted({
+        0,sa,sb,k.shape[2],
+        *[x for a,b,_ in (reference_biases or []) for x in (a,b)],
+        *[x for a,b,_ in (ref_key_masks or []) for x in (a,b)],
+        *((ta,tb) if shots else ()),
+    })
     key_parts=[]
     for lo,hi in zip(cuts,cuts[1:]):
         if hi<=lo or (lo>=sa and hi<=sb):continue
         gain=next((g for a,b,g in (reference_biases or []) if a<=lo and hi<=b),None)
-        key_parts.append((lo,hi,gain))
+        km=next((m[lo-a:hi-a] for a,b,m in (ref_key_masks or []) if a<=lo and hi<=b),None)
+        key_parts.append((lo,hi,gain,km))
     heads,dim=q.shape[1],q.shape[-1]
     qframes=q[:,:,ta:tb].reshape(1,heads,plan.frames,plan.target_frame_rows,dim)[0].permute(1,0,2,3)
     kframes=k[:,:,sa:sb].reshape(1,heads,plan.frames,plan.source_frame_rows,dim)[0].permute(1,0,2,3)
@@ -96,22 +124,39 @@ def attention(q,k,v,plan,flash=flash_with_lse,frame_chunk=8,reference_biases=Non
         plan._correction_device=q.device
     corrections=plan._device_corrections
     preserve=getattr(plan,'preserve_mass',False)
-    for first in range(0,plan.frames,frame_chunk):
-        last=min(plan.frames,first+frame_chunk)
-        start=ta+first*plan.target_frame_rows;stop=ta+last*plan.target_frame_rows
+    R=plan.target_frame_rows
+    groups=[(a,min(b,plan.frames-1)) for a,b in shots] if shots else [(0,plan.frames-1)]
+    for s0,s1 in groups:
+      if s1<s0:continue
+      shot_lo,shot_hi=ta+s0*R,ta+(s1+1)*R
+      for first in range(s0,s1+1,frame_chunk):
+        last=min(s1+1,first+frame_chunk)
+        start=ta+first*R;stop=ta+last*R
         query=q[:,:,start:stop]
         # Positive baseline: all motion keys downweighted by exp(-cap).
         acc,lse=flash(query,k[:,:,sa:sb],v[:,:,sa:sb]);native_lse=lse;lse=lse-plan.cap
         rest=None
-        for lo,hi,gain in key_parts:
-            part,pl=flash(query,k[:,:,lo:hi],v[:,:,lo:hi])
-            if gain is not None:
-                pl=pl+gain[start-ta:stop-ta][None,None,:]
-            if preserve:
-                # keep the motion video separate: its total weight is restored to the native one below
-                rest=(part,pl) if rest is None else merge(*rest,part,pl)
-            else:
-                acc,lse=merge(acc,lse,part,pl)
+        for lo,hi,gain,km in key_parts:
+            pieces=[(lo,hi,0.0)]
+            if shots and lo>=ta and hi<=tb:   # generated video: own shot, other shots at weight `cross`
+                pieces=[(max(lo,shot_lo),min(hi,shot_hi),0.0)]
+                if cross>0:pieces+=[(lo,min(hi,shot_lo),math.log(cross)),(max(lo,shot_hi),hi,math.log(cross))]
+            for plo,phi,bias in pieces:
+                if phi<=plo:continue
+                kk=k[:,:,plo:phi];vv=v[:,:,plo:phi]
+                if km is not None and plo==lo and phi==hi:
+                    km_dev=km.to(kk.device)
+                    if not km_dev.any():continue
+                    kk=kk[:,:,km_dev];vv=vv[:,:,km_dev]
+                part,pl=flash(query,kk,vv)
+                if bias:pl=pl+bias
+                if gain is not None:
+                    pl=pl+gain[start-ta:stop-ta][None,None,:]
+                if preserve:
+                    # keep the motion video separate: its total weight is restored to the native one below
+                    rest=(part,pl) if rest is None else merge(*rest,part,pl)
+                else:
+                    acc,lse=merge(acc,lse,part,pl)
         acc=acc.reshape(1,heads,last-first,plan.target_frame_rows,dim)[0].permute(1,0,2,3)
         lse=lse.reshape(1,heads,last-first,plan.target_frame_rows)[0].permute(1,0,2)
         for off,lo,hi,logs in corrections:
@@ -125,6 +170,8 @@ def attention(q,k,v,plan,flash=flash_with_lse,frame_chunk=8,reference_biases=Non
         if preserve:
             # Redistribute only: the bias reorders the motion video's attention in time, but the share of attention
             # the output gives the motion video stays the native one (its unbiased logsumexp), so it copies no more.
-            acc,_=merge(rest[0],rest[1],acc,native_lse+getattr(plan,'mass_log',0.0))
+            ml=getattr(plan,'mass_log',0.0)
+            if torch.is_tensor(ml):ml=ml[start-ta:stop-ta][None,None,:]
+            acc,_=merge(rest[0],rest[1],acc,native_lse+ml)
         out[:,:,start:stop]=acc
     return out

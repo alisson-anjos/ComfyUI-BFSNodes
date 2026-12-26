@@ -1,105 +1,105 @@
 {
-  "release_tag": "temporal-native-fff84a9a42c7fefc74744c486ab8ceafc0135068",
-  "source_commit": "fff84a9a42c7fefc74744c486ab8ceafc0135068",
+  "release_tag": "temporal-native-6eba2cd5c2a7af3f0eb56c0d388deca2b5ad3751",
+  "source_commit": "6eba2cd5c2a7af3f0eb56c0d388deca2b5ad3751",
   "minimum_cuda_driver_version": 13000,
   "binaries": [
     {
       "native_abi": 1,
       "arch": 80,
-      "sha256": "9d84f77a133df43c1ca524ed361a77778ecc65ee4e753574ff7bbaa364d12407",
-      "bytes": 3307296,
+      "sha256": "1121544d1e47d0be5847bd9c3d69257aed3221e5f1a46658fc64f7dff1360973",
+      "bytes": 4135040,
       "gpu_runtime_validation": false,
       "platform": "Linux",
       "cuda": "13.0",
-      "source_commit": "fff84a9a42c7fefc74744c486ab8ceafc0135068",
+      "source_commit": "6eba2cd5c2a7af3f0eb56c0d388deca2b5ad3751",
       "file": "libck_temporal_sm80.so"
     },
     {
       "native_abi": 1,
       "arch": 86,
-      "sha256": "25114f4a0649c1f2a8efc710425d415526dbd9fd93fb9b02c43e27b64421d1a2",
-      "bytes": 3303200,
+      "sha256": "c4a59d31e10bff34000d3c40d5e69b681c9d826cb11dfc1c76d52f7f9b7af019",
+      "bytes": 4110464,
       "gpu_runtime_validation": false,
       "platform": "Linux",
       "cuda": "13.0",
-      "source_commit": "fff84a9a42c7fefc74744c486ab8ceafc0135068",
+      "source_commit": "6eba2cd5c2a7af3f0eb56c0d388deca2b5ad3751",
       "file": "libck_temporal_sm86.so"
     },
     {
       "native_abi": 1,
       "arch": 89,
-      "sha256": "a0cbac209a8c22a699499cdf129e56f87e571713431d95fb57751fa077f2c1f6",
-      "bytes": 3155744,
+      "sha256": "07e60fc77ed85bd6f746e2aece3b3ed3990755bab6811ba973d6706790d47507",
+      "bytes": 3917952,
       "gpu_runtime_validation": false,
       "platform": "Linux",
       "cuda": "13.0",
-      "source_commit": "fff84a9a42c7fefc74744c486ab8ceafc0135068",
+      "source_commit": "6eba2cd5c2a7af3f0eb56c0d388deca2b5ad3751",
       "file": "libck_temporal_sm89.so"
     },
     {
       "native_abi": 1,
       "arch": 90,
-      "sha256": "fa432948427da1dff2660d39098f2c57cf12bd35e1e99df444e43eb287ce698e",
-      "bytes": 3204896,
+      "sha256": "cd9a6d362bc7a5361220d0210ec16b3ee77dce9e9edb6ffe7381ab3883f142c3",
+      "bytes": 3975296,
       "gpu_runtime_validation": false,
       "platform": "Linux",
       "cuda": "13.0",
-      "source_commit": "fff84a9a42c7fefc74744c486ab8ceafc0135068",
+      "source_commit": "6eba2cd5c2a7af3f0eb56c0d388deca2b5ad3751",
       "file": "libck_temporal_sm90.so"
     },
     {
       "native_abi": 1,
       "arch": 100,
-      "sha256": "c1d22ef2536ba5e45b22342d58c82d1362197de5fb38feda556173ff1b55b6b7",
-      "bytes": 3348256,
+      "sha256": "ed7c5de122ee04851e9d98e9f803c0c17b7026e8a99ea1548176348bdf63eb05",
+      "bytes": 4208768,
       "gpu_runtime_validation": false,
       "platform": "Linux",
       "cuda": "13.0",
-      "source_commit": "fff84a9a42c7fefc74744c486ab8ceafc0135068",
+      "source_commit": "6eba2cd5c2a7af3f0eb56c0d388deca2b5ad3751",
       "file": "libck_temporal_sm100.so"
     },
     {
       "native_abi": 1,
       "arch": 120,
-      "sha256": "3df8ffc52e6f83f29a741cf543acfea738ef41c809d94e34b2161558673ca4fb",
-      "bytes": 3401504,
+      "sha256": "4246fa0d2ebce69d8dbf0343cf2b51af755f8cb72b27de795e560ad4ce2c1118",
+      "bytes": 4286592,
       "gpu_runtime_validation": false,
       "platform": "Linux",
       "cuda": "13.0",
-      "source_commit": "fff84a9a42c7fefc74744c486ab8ceafc0135068",
+      "source_commit": "6eba2cd5c2a7af3f0eb56c0d388deca2b5ad3751",
       "file": "libck_temporal_sm120.so"
     },
     {
       "native_abi": 1,
       "arch": 86,
-      "sha256": "59c475f1c8ee3b835c8eb84d43d2d63601793d1d68ce5b34b5ee8acce03b3aa7",
-      "bytes": 2280960,
+      "sha256": "18cee9f2d685df23ffe707fb75317afa8ab452da83d4ed729891d20f4619d1b9",
+      "bytes": 3055104,
       "gpu_runtime_validation": false,
       "platform": "Windows",
       "cuda": "13.0",
-      "source_commit": "fff84a9a42c7fefc74744c486ab8ceafc0135068",
+      "source_commit": "6eba2cd5c2a7af3f0eb56c0d388deca2b5ad3751",
       "file": "libck_temporal_sm86.dll"
     },
     {
       "native_abi": 1,
       "arch": 89,
-      "sha256": "86581de01cf2c090add246cd949d9b34c0e68cb498ced4b460ba27a3f540a28e",
-      "bytes": 2132992,
+      "sha256": "fe1ff07470d371c4223d73bd5bba9b7df783a1650d886a5de6d1cebae9f64937",
+      "bytes": 2863104,
       "gpu_runtime_validation": false,
       "platform": "Windows",
       "cuda": "13.0",
-      "source_commit": "fff84a9a42c7fefc74744c486ab8ceafc0135068",
+      "source_commit": "6eba2cd5c2a7af3f0eb56c0d388deca2b5ad3751",
       "file": "libck_temporal_sm89.dll"
     },
     {
       "native_abi": 1,
       "arch": 120,
-      "sha256": "665c1e62b9da480e67a2253fdcc9a9b8fc8fde907c10bd332054d1372ecb5256",
-      "bytes": 2381312,
+      "sha256": "8745e4dd2cc952749a571c81fb7105031ff70d34820b1dbb40dd3f9559ff1ef2",
+      "bytes": 3229696,
       "gpu_runtime_validation": false,
       "platform": "Windows",
       "cuda": "13.0",
-      "source_commit": "fff84a9a42c7fefc74744c486ab8ceafc0135068",
+      "source_commit": "6eba2cd5c2a7af3f0eb56c0d388deca2b5ad3751",
       "file": "libck_temporal_sm120.dll"
     }
   ],
@@ -126,23 +126,23 @@
     },
     {
       "path": "comfy_kitchen/backends/cuda/native_temporal/sol_attn_exact_temporal.cu",
-      "sha256": "99eb0ae98df557529527ebeb5c4954d439aa8b33667a31854f4631774844e02d",
-      "bytes": 13126
+      "sha256": "d6d8e651bc2c7c113d999d179065c5348f150f9403512a39ecad612881261d10",
+      "bytes": 23926
     },
     {
       "path": "comfy_kitchen/backends/cuda/native_temporal/sol_attn_temporal.cu",
-      "sha256": "51e220a13c9e7bd5906cb266c612238ae38e471cfbc23979c545b6eaa915244e",
-      "bytes": 16725
+      "sha256": "f72ccd990c5901e7c36ac3ad6f7d8b2e23c580fe5192f2bb85c3388d44be7818",
+      "bytes": 15098
     },
     {
       "path": "comfy_kitchen/backends/cuda/native_temporal/temporal_bias.cuh",
-      "sha256": "dd97fe44b4f8a9d8de7c772dbd9834f37098225d7045ee605b20d2a149051ddc",
-      "bytes": 1722
+      "sha256": "efb177eb9b1989cd460d011a171faca384deef798ce5d3b5ec984c931e47d5bb",
+      "bytes": 3298
     },
     {
       "path": "comfy_kitchen/backends/cuda/sage_attention/attn_utils.cuh",
-      "sha256": "a13cc4e35543bf5ee042b6af75d50a1e90c5535f29acf8bca25e68cf4a5e955a",
-      "bytes": 56323
+      "sha256": "badc0596f0c2ac5771cb5a33f4e8a702bf36d8d48ed0e34b02490e9c913120d7",
+      "bytes": 56347
     },
     {
       "path": "comfy_kitchen/backends/cuda/sage_attention/cp_async.cuh",
@@ -156,8 +156,8 @@
     },
     {
       "path": "comfy_kitchen/backends/cuda/sage_attention/mma.cuh",
-      "sha256": "46fa1f6992f1970b38b7d943442a7547190576a4f9dc9eacc5162df371eb7fb5",
-      "bytes": 38011
+      "sha256": "a473d977cb9f2992b004dd312013cfaa733f1f96df48c836b1e1c7cfb1a7aa05",
+      "bytes": 38035
     },
     {
       "path": "comfy_kitchen/backends/cuda/sage_attention/numeric_conversion.cuh",
@@ -171,43 +171,74 @@
     },
     {
       "path": "comfy_kitchen/backends/cuda/sage_attention/qk_int_sv_i8_cuda.cuh",
-      "sha256": "d7d3ea07199729126438627819bceb5055695ca45609bf98d38fd7611a08cd6e",
+      "sha256": "4cbbcf5c0718685b138cac3a4dc5b905aa210f50359c67f2e0aa8a304b68b3d6",
       "bytes": 61161
     },
     {
       "path": "comfy_kitchen/backends/cuda/sage_attention/sol_attn_exact.cu",
-      "sha256": "0c0b821d7be8e0f2f43ef63296a73677dcc13edbd66c768dade5285c206076f3",
-      "bytes": 12465
+      "sha256": "11ea2126c2e94dc3785635ea22eef8662b5d1babb4103b5febca3627abd69b91",
+      "bytes": 19245
     },
     {
       "path": "comfy_kitchen/backends/cuda/sage_attention/sol_attn_preprocess.cu",
-      "sha256": "ab34374b55cf7597e5cd2fb0639c85dfbbc20ff8300fb2e50e9e4e3aaccff724",
-      "bytes": 13701
+      "sha256": "4534dce23877f543be35876306245036397b904a5c6c85e01dd888d25f85a78c",
+      "bytes": 30476
     },
     {
       "path": "comfy_kitchen/backends/cuda/sage_attention/sol_attn_producer.cu",
-      "sha256": "22c59a0419140c4063febd9acef2c790fd6fed84aa1f35096bca19a552d06b65",
-      "bytes": 6762
+      "sha256": "9e5b9be0023ee346563ed0e563c816e879d01c7e2c638ffa3eafb8cbca2e07bd",
+      "bytes": 6898
     },
     {
       "path": "comfy_kitchen/backends/cuda/sage_attention/sol_attn_route.cu",
-      "sha256": "276af6b6e2e8be28930a31ad239173d6f8c3ec81d5b74b92b780a3f5962d9f6f",
-      "bytes": 14977
+      "sha256": "a274d3d4bf83a264c5b6bcf953bd2b402b2a846417b507c69877231ac1042b8f",
+      "bytes": 19455
     },
     {
       "path": "comfy_kitchen/backends/cuda/sage_attention/sol_attn_token.cu",
-      "sha256": "086ea1c35f4351b1a608582ec1c7763671b642542c04e6961628648c2412897a",
-      "bytes": 23810
+      "sha256": "f28bea08544bf9e80c62bc57667484e2b22aa4bed35a281cb9540f8af823c1d9",
+      "bytes": 24894
     },
     {
       "path": "comfy_kitchen/backends/cuda/sage_attention/sol_attn_vtranspose.cu",
-      "sha256": "d886c2728ab607f28380130edc49fdf78cf24893b0c3e67c91d23ba760fc78a3",
-      "bytes": 4603
+      "sha256": "65f64f040ebf31a9c8db9571a923da8713da4c74a8675121bb67347ad0e5d58c",
+      "bytes": 5300
     },
     {
       "path": "comfy_kitchen/backends/cuda/sage_attention/sol_layout.cuh",
-      "sha256": "5c961f9409ade189fdfcd3c1e29765a260f1f0d5ac18052d25c2f55afc050aba",
-      "bytes": 21628
+      "sha256": "a89f00e6c04256ea885e01533d029078575c0c99281ad498411c854d53ec1b6c",
+      "bytes": 27894
     }
+  ],
+  "superseded": [
+    "0cafbbb543f35cf7cba1be1810f01203cd93adbeac3f64297540d9a822bfbb75",
+    "1a67a3f853506dec4b5418fc2dbc00abcf4ba1ee8023e487bb2ecd48422bee3a",
+    "1ed6ae0a4d8c168e0e18fe5865a69d14d301cada889a3b1d5b1b642949b82c81",
+    "25114f4a0649c1f2a8efc710425d415526dbd9fd93fb9b02c43e27b64421d1a2",
+    "3df8ffc52e6f83f29a741cf543acfea738ef41c809d94e34b2161558673ca4fb",
+    "4c50fa31fd52fe037cb1d56656d07750ea75f36d3fc2d745bb83c861476d93d5",
+    "50b4446bfeaff14d320afec83e1b16b2ad299f237d9bb26d0d56807f28926b22",
+    "50c8d936588a456c5b8d320e1f6476f13052077e5691b40a135a4c4b2431e44d",
+    "59c475f1c8ee3b835c8eb84d43d2d63601793d1d68ce5b34b5ee8acce03b3aa7",
+    "66220a378c062f1efe465f8ea1bc171806c397701b2c50c9a4a13cd1c86ed8ad",
+    "665c1e62b9da480e67a2253fdcc9a9b8fc8fde907c10bd332054d1372ecb5256",
+    "825f6aedab25933a9f8e904ae40db5fd8d11d924c08edfa8fa7c070059b928de",
+    "86581de01cf2c090add246cd949d9b34c0e68cb498ced4b460ba27a3f540a28e",
+    "8756e5bf1a76bacda2746fcb8195a95849cc56c6c0715b9c4aff45ffd7c648c9",
+    "87f3c33fec7480b480335ed09257488b3eb3052eca6dd3ab9a11477ce7213784",
+    "99cb7706d07f60be94928ac72484ac2752c4435dba1ecc12c7ff12b287a8e37a",
+    "99eb0ae98df557529527ebeb5c4954d439aa8b33667a31854f4631774844e02d",
+    "9d84f77a133df43c1ca524ed361a77778ecc65ee4e753574ff7bbaa364d12407",
+    "a0cbac209a8c22a699499cdf129e56f87e571713431d95fb57751fa077f2c1f6",
+    "a1871c990141b5456e302f44eb5ea42947da3d0e45311718927856de2996d421",
+    "a57b27411959212aae55f3f38e62abd434f09603a0e10d0eefd561a9a1c454ff",
+    "b42c1363ad1c360416b57ffe6e215df2202c1510792bea9f6bef34b463aec955",
+    "bfbacb16383ad1de8342a017b5516fb4c27fcf1deae8502b5133e5c1327f780a",
+    "c1d22ef2536ba5e45b22342d58c82d1362197de5fb38feda556173ff1b55b6b7",
+    "d48d3bc9f382f5a48406790cf64938fcaea826fda2a8753744d081a6716c2ada",
+    "dd1ad8da78dd8b58752015e74e9384cef885f7cb1ed5cd14e1f61619098bb5e9",
+    "dd20b03c7dbe339e235d650b44578446e8607939469328b5b6c161ba33ea9668",
+    "efee46ad65359deced22dfb315a191688123097311d0dfc52ec55393a44cd444",
+    "fa432948427da1dff2660d39098f2c57cf12bd35e1e99df444e43eb287ce698e"
   ]
 }

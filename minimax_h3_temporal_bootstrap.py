@@ -28,7 +28,7 @@ SOURCE_COMMIT = MANIFEST['source_commit']
 RAW = f'https://raw.githubusercontent.com/alisson-anjos/comfy-kitchen/{SOURCE_COMMIT}'
 RELEASE = 'https://github.com/alisson-anjos/comfy-kitchen/releases/download/'+MANIFEST['release_tag']
 COMMON_ASSETS = (
-    ('temporal_attention.py', RAW+'/comfy_kitchen/temporal_attention.py', '756171846469864702903d19e86a5f2b793a1e01b8fab57a72c68306dd1f2ee5', 256*1024),
+    ('temporal_attention.py', RAW+'/comfy_kitchen/temporal_attention.py', '239ffa7a593fbdf86b9c11b5548d15bd2fc38fb29e50fa665891a2690e4c2954', 256*1024),
     ('LICENSE', RAW+'/LICENSE', 'cd1c9ea1573c9047e9b5a3676ecc1c8f755e56f249ac1ebd8b5ceda7899037da', 64*1024),
     ('NOTICE', RAW+'/NOTICE', '35c43127ad3acbd6bc94ff63c56684a7c26eedf07795e596c8105a0476dae2ea', 64*1024),
 )
@@ -47,6 +47,17 @@ def select_binary(system, machine, capability):
 def binary_for_device(device):
     import torch
     return select_binary(platform.system(),platform.machine(),torch.cuda.get_device_capability(device))
+
+
+def installed_binary(api, device):
+    """The temporal library next to an installed Comfy Kitchen module, or None."""
+    import torch
+    source=getattr(api,'__file__',None)
+    if not source:return None
+    major,minor=torch.cuda.get_device_capability(device)
+    suffix='.dll' if platform.system()=='Windows' else '.so'
+    path=Path(source).parent/'backends/cuda/native_temporal'/f'libck_temporal_sm{major}{minor}{suffix}'
+    return path if path.is_file() else None
 
 
 def cache_base():

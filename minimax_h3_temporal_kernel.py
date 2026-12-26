@@ -1,5 +1,6 @@
 """Native Kitchen extension: existing installation or verified first-use cache."""
 import importlib
+import inspect
 try:
     from . import minimax_h3_temporal_bootstrap as bootstrap
 except ImportError:
@@ -15,7 +16,33 @@ def api_for(q):
         return bootstrap.ensure(q.device)
     if getattr(api, 'VERSION', None) != 'h3_native_temporal_kernel_v1':
         raise RuntimeError('Unsupported Comfy Kitchen temporal extension version; update the temporal overlay.')
-    return api if api.is_available(q.device) else bootstrap.ensure(q.device)
+    if not api.is_available(q.device):
+        return bootstrap.ensure(q.device)
+    return newer_release(api, q.device)
+
+
+_INSTALLED = {}
+
+
+def newer_release(api, device):
+    """Use the pinned kernel instead of an older official one installed in Comfy Kitchen.
+
+    Only versions listed as superseded are replaced, so a kernel you changed yourself is kept. If the download is
+    not possible, the installed kernel still works.
+    """
+    key = (str(device), id(api))
+    if key not in _INSTALLED:
+        chosen = api
+        path = bootstrap.installed_binary(api, device)
+        # The source next to the binary identifies older versions that were compiled on this machine.
+        files = [] if path is None else [path, path.with_name('sol_attn_exact_temporal.cu')]
+        if any(x.is_file() and bootstrap.digest(x) in bootstrap.MANIFEST.get('superseded', ()) for x in files):
+            newer = bootstrap.ensure(device)
+            if newer is not None:
+                chosen = newer
+                print('[TARA-H3] The installed temporal kernel is an older release; using the newer verified one.', flush=True)
+        _INSTALLED[key] = chosen
+    return _INSTALLED[key]
 
 
 def policy_for(api, plan, ctx):
@@ -32,9 +59,22 @@ def policy_for(api, plan, ctx):
     return plan._native_temporal_policy
 
 
+def supports_spark(q):
+    api = api_for(q)
+    if api is None:
+        return False
+    check = getattr(api, 'supports_spark', None)
+    if callable(check):
+        return bool(check(q.device))
+    sol_fn = getattr(api, 'sol_attn', None)
+    return sol_fn is not None and 'key_order_from' in inspect.signature(sol_fn).parameters
+
+
 def run(kind, q, k, v, plan, ctx, **kwargs):
     api = api_for(q)
     if api is None:
+        return None
+    if (kind == 'spark' or kwargs.get('preserve_mass')) and not supports_spark(q):
         return None
     policy = policy_for(api, plan, ctx)
     if not getattr(plan, '_native_'+kind+'_logged', False):

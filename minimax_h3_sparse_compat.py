@@ -1,5 +1,16 @@
-"""Recognize only the official ComfyUI sol-attn wrappers and owned block hooks."""
+"""Recognize only the official ComfyUI sol-attn / spark-attn wrappers and owned block hooks."""
 import inspect
+
+
+def is_spark(patch):
+    return bool(getattr(patch, 'spark_attn', False))
+
+
+def _validate_patch(patch):
+    if patch.vsa or (patch.topk_ratio != 0 and not is_spark(patch)):
+        raise ValueError('Native temporal alignment supports only sol-attn and spark-attn; SLA and VSA remain incompatible.')
+    if is_spark(patch) and not (0.0 < float(patch.topk_ratio) < 1.0):
+        raise ValueError('Native temporal alignment requires spark-attn topk_ratio in (0, 1).')
 
 
 def official_sparse_module(obj):
@@ -19,8 +30,7 @@ def unwrap_sol(override):
     patch = cells.get('patch')
     if patch is None or type(patch).__name__ != 'SparseAttnPatch' or not official_sparse_module(type(patch)):
         raise ValueError('Unable to identify the official sparse attention patch.')
-    if patch.vsa or patch.topk_ratio != 0:
-        raise ValueError('Native temporal alignment supports only sol-attn; SLA and VSA remain incompatible.')
+    _validate_patch(patch)
     parent = cells.get('previous')
     if parent is not None and official_sparse_module(parent):
         raise ValueError('Use only one Model Sparse Attention node with native temporal alignment.')
@@ -52,8 +62,7 @@ def selection(options):
                     getattr(callback, '__qualname__', '').endswith('make_h3_block_patch.<locals>.block_patch')):
                 candidate = inspect.getclosurevars(callback).nonlocals.get('patch')
                 if candidate is not None and type(candidate).__name__ == 'SparseAttnPatch' and official_sparse_module(type(candidate)):
-                    if candidate.vsa or candidate.topk_ratio != 0:
-                        raise ValueError('Native temporal alignment supports only sol-attn; SLA and VSA remain incompatible.')
+                    _validate_patch(candidate)
                     patch = candidate
                     break
     without_owned_blocks(options, patch)

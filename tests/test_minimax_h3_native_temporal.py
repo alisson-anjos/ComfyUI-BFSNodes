@@ -34,9 +34,41 @@ def test_layout_matches_actual_training_coordinates():
 def test_wrong_video_index_and_temporal_mismatch_rejected():
  l,r=example()
  with pytest.raises(ValueError,match='Video 2'):node.temporal_layout(l,r,None,2)
- l,r=example(6)
+ l,r=example(8)
  with pytest.raises(ValueError,match='identical temporal'):node.temporal_layout(l,r,None)
  with pytest.raises(ValueError,match='Add Guide'):node.temporal_layout(l,r,[{}])
+
+def test_shorter_guide_aligns_only_the_part_it_covers():
+ l,r=example(5);aligned,src,tgt=node.temporal_layout(l,r,None)
+ full=next(s for s in l.segments if s[2]=='video');rows=(full[1]-full[0])//7
+ assert int(tgt.sum())==5*rows and tgt[full[0]:full[0]+5*rows].all()
+ torch.testing.assert_close(torch.unique_consecutive(aligned.position_ids[src,0]),torch.unique_consecutive(aligned.position_ids[tgt,0]))
+ plan=node.fast.make_plan(aligned.position_ids,src,tgt,2.,.2,.25,10.)
+ assert plan.frames==5 and plan.target_stop==full[0]+5*rows
+
+def test_shorter_guide_follows_the_context_window():
+ from types import SimpleNamespace as N
+ latent=torch.arange(30.).view(1,1,30,1,1).expand(1,24,30,2,2)
+ payload=dict(refs=[dict(kind='image',latent=torch.zeros(1)),dict(kind='video',latent_t=30,latent_h=2,latent_w=2,ref_audio_t=0,latent=latent)],layout='old')
+ win=lambda a,b:N(index_list=list(range(a,b)),total_frames=72)
+ cut,ok=node.short_guide_payload(payload,win(25,62),37)
+ assert ok and cut['refs'][1]['latent_t']==5 and cut['refs'][1]['latent'][0,0,:,0,0].tolist()==[25,26,27,28,29]
+ assert 'layout' not in cut and cut['cond_video_latents'][1] is cut['refs'][1]['latent'] and payload['refs'][1]['latent_t']==30
+ assert node.short_guide_payload(payload,win(35,72),37)==(payload,False)
+ payload['refs'][1].update(latent_t=72)
+ assert node.short_guide_payload(payload,win(25,62),37)[0] is payload
+
+def test_guide_already_cut_by_comfyui_is_never_cut_again():
+ from types import SimpleNamespace as N
+ full=torch.arange(72.).view(1,1,72,1,1).expand(1,24,72,2,2)
+ for a,b in ((0,37),(25,62),(35,72)):
+  # what BaseModel._window_payload returns: the guide cut to the window, without 'layout'
+  payload=dict(refs=[dict(kind='video',latent_t=b-a,latent_h=2,latent_w=2,ref_audio_t=0,latent=full[:,:,a:b])])
+  assert node.short_guide_payload(payload,N(index_list=list(range(a,b)),total_frames=72),37)==(payload,True)
+ # a guide that is only as long as one window is still uncut and must be cut
+ payload=dict(layout='full',refs=[dict(kind='video',latent_t=37,latent_h=2,latent_w=2,ref_audio_t=0,latent=full[:,:,:37])])
+ cut,ok=node.short_guide_payload(payload,N(index_list=list(range(25,62)),total_frames=72),37)
+ assert ok and cut['refs'][0]['latent'][0,0,:,0,0].tolist()==list(range(25,37))
 
 def context():
  l,r=example();a,s,t=node.temporal_layout(l,r,None)
@@ -182,6 +214,62 @@ def test_sol_sparse_window_runs_temporal_kernel_and_logs_activation(monkeypatch,
  torch.testing.assert_close(out,expected,atol=1e-6,rtol=1e-5)
  assert len(calls)==plan.frames+1
  assert 'sol-attn ACTIVE' in capsys.readouterr().out
+
+
+def test_spark_sparse_window_runs_native_or_falls_back_to_dense(monkeypatch,capsys):
+ from types import ModuleType
+ ck=ModuleType('comfy_kitchen');ck.sol_attn_is_available=lambda device:True
+ monkeypatch.setitem(sys.modules,'comfy_kitchen',ck)
+ l,r=example();aligned,src,tgt=node.temporal_layout(l,r,None)
+ ctx=node.core.TemporalContext(aligned.position_ids[:,0].float()[None]/40,src[None],tgt[None],torch.ones(1,l.seq_len,dtype=torch.bool),2.,.2,.25,6.)
+ plan=node.fast.make_plan(aligned.position_ids,src,tgt,2.,.2,.25,6.)
+ patch=SimpleNamespace(dense_reason=lambda *a:None,log_once=lambda *a:None,sinks=lambda *a:((0,1),(0,1)),tau=1.3,extra_tokens=256,spark_attn=True,topk_ratio=0.2)
+ q,k,v=[torch.randn(1,2,l.seq_len,128) for _ in range(3)]
+ # Without native Spark extension: falls back cleanly to dense backend
+ monkeypatch.setattr(node.sol.native_kernel,'supports_spark',lambda q:False)
+ monkeypatch.setattr(node.fast,'attention',lambda q,k,v,p:node.core.dense_reference(q,k,v,ctx))
+ expected=node.core.dense_reference(q,k,v,ctx)
+ out=node.attention_override(ctx,backend=node.SOL_BACKEND,plan=plan,sparse_patch=patch,dense_backend=node.BACKENDS[0],log_first=True)(None,q,k,v,2,skip_reshape=True,skip_output_reshape=True)
+ torch.testing.assert_close(out,expected)
+ assert 'spark-attn dense fallback' in capsys.readouterr().out
+ # With native Spark extension: dispatches to sol.attention with spark_attn=True, token_aug=0
+ seen=[]
+ monkeypatch.setattr(node.sol.native_kernel,'supports_spark',lambda q:True)
+ monkeypatch.setattr(node.sol,'attention',lambda *a,**kw:(seen.append(kw),torch.zeros_like(q))[1])
+ out2=node.attention_override(ctx,backend=node.SOL_BACKEND,plan=plan,sparse_patch=patch,dense_backend=node.BACKENDS[0],log_first=True)(None,q,k,v,2,skip_reshape=True,skip_output_reshape=True)
+ assert out2.shape==q.shape and len(seen)==1
+ assert seen[0]['spark_attn'] is True and seen[0]['topk_ratio']==0.2 and seen[0]['token_aug']==0
+ assert 'spark-attn ACTIVE: keep=20.0%' in capsys.readouterr().out
+ # Redistribute mode preserves mass and forwards preserve_mass + mass_log to spark-attn
+ plan.preserve_mass=True;plan.mass_log=-0.5;plan._sol_active_logged=False
+ seen.clear()
+ out3=node.attention_override(ctx,backend=node.SOL_BACKEND,plan=plan,sparse_patch=patch,dense_backend=node.BACKENDS[4],log_first=True)(None,q,k,v,2,skip_reshape=True,skip_output_reshape=True)
+ assert out3.shape==q.shape and len(seen)==1
+ assert seen[0]['spark_attn'] is True and seen[0]['preserve_mass'] is True and seen[0]['mass_log']==-0.5
+ assert 'spark-attn ACTIVE: keep=20.0%, mode=redistribute' in capsys.readouterr().out
+
+
+def test_redistribute_mode_keeps_spark_backend_when_sparse_patch_present(monkeypatch):
+ Patch=type('SparseAttnPatch',(),{'__module__':'comfy_extras.nodes_sparse_attention'})
+ patch=Patch();patch.vsa=False;patch.topk_ratio=0.2;patch.spark_attn=True
+ previous=None
+ def sparse_override(*args):return patch,previous,args
+ sparse_override.__module__='comfy_extras.nodes_sparse_attention'
+ sparse_override.__qualname__='make_attention_override.<locals>.override'
+ m=Model();m.model_options={'transformer_options':{'optimized_attention_override':sparse_override}}
+ selected=[]
+ def capture(ctx,previous=None,backend=None,sparse_patch=None,plan=None,dense_backend=None,**kw):
+  selected.append((backend,sparse_patch,getattr(plan,'preserve_mass',False),getattr(plan,'mass_log',0.0),dense_backend))
+  return 'spark redistribute hook'
+ monkeypatch.setattr(node,'attention_override',capture)
+ patched=node.patch_temporal_model(m,backend=node.AUTO,reference_mode=node.REFERENCE_MODES[2],reference_mass=0.75)
+ l,r=example()
+ out=patched.model_options['model_function_wrapper'](lambda x,t,**c:c,{'input':torch.zeros(1),'timestep':torch.tensor([1.]),'c':{'minimax_payload':{'layout':l,'refs':r},'transformer_options':m.model_options['transformer_options']}})
+ assert out['transformer_options']['optimized_attention_override']=='spark redistribute hook'
+ assert len(selected)==1
+ backend,sp,pm,ml,db=selected[0]
+ import math
+ assert backend==node.SOL_BACKEND and sp is patch and pm is True and abs(ml-math.log(0.75))<1e-6 and db==node.BACKENDS[4]
 
 
 def test_node_prepares_selected_kitchen_before_sampling_but_not_flash(monkeypatch):

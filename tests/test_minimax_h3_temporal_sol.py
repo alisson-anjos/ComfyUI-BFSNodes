@@ -37,9 +37,9 @@ def test_temporal_sol_bias_matches_dense_policy(strength,cap):
  torch.testing.assert_close(sol.attention(q,k,v,plan,ctx,tau=1.3,kernel=oracle),actual)
 
 
-def make_sparse(vsa=False,topk=0.,module='comfy_extras.nodes_sparse_attention'):
+def make_sparse(vsa=False,topk=0.,spark=False,module='comfy_extras.nodes_sparse_attention'):
  SparseAttnPatch=type('SparseAttnPatch',(),{'__module__':module})
- patch=SparseAttnPatch();patch.vsa=vsa;patch.topk_ratio=topk
+ patch=SparseAttnPatch();patch.vsa=vsa;patch.topk_ratio=topk;patch.spark_attn=spark
  previous=None
  def override(*args):return patch,previous,args
  override.__module__=module
@@ -69,8 +69,49 @@ def test_only_sol_owned_hooks_are_bypassed_without_mutating_model():
 @pytest.mark.parametrize('vsa,topk',[(True,0.),(False,.1)])
 def test_vsa_and_sla_still_rejected(vsa,topk):
  _,override,block=make_sparse(vsa,topk)
- with pytest.raises(ValueError,match='only sol-attn'):compat.selection({'optimized_attention_override':override})
- with pytest.raises(ValueError,match='only sol-attn'):compat.selection({'patches_replace':{'dit':{'block':block}}})
+ with pytest.raises(ValueError,match='only sol-attn and spark-attn'):compat.selection({'optimized_attention_override':override})
+ with pytest.raises(ValueError,match='only sol-attn and spark-attn'):compat.selection({'patches_replace':{'dit':{'block':block}}})
+
+
+def test_spark_attn_patch_is_accepted_and_invalid_topk_rejected():
+ patch,override,block=make_sparse(vsa=False,topk=.2,spark=True)
+ options={'optimized_attention_override':override,'patches_replace':{'dit':{('double_block',0):block}}}
+ assert compat.is_spark(patch) is True
+ assert compat.selection(options)==(None,patch)
+ assert compat.selection({**options,'optimized_attention_override':None})==(None,patch)
+ assert compat.without_owned_blocks(options,patch)['patches_replace']['dit']=={}
+ for bad in (0.,1.,-0.1):
+  _,bad_override,_=make_sparse(vsa=False,topk=bad,spark=True)
+  with pytest.raises(ValueError,match='topk_ratio'):compat.selection({'optimized_attention_override':bad_override})
+
+
+def test_temporal_spark_dispatches_native_and_zero_strength_fallback(monkeypatch):
+ torch.manual_seed(14);frames,sf,tf=4,2,3;n=32
+ pos=torch.zeros(n,3,dtype=torch.float64)
+ times=torch.tensor([0,1,2,3],dtype=torch.float64)*5/3
+ pos[4:12,0]=times.repeat_interleave(sf);pos[16:28,0]=times.repeat_interleave(tf)
+ source=torch.zeros(n,dtype=torch.bool);source[4:12]=True
+ target=torch.zeros(n,dtype=torch.bool);target[16:28]=True
+ plan=fast.make_plan(pos,source,target,2.,.2,.25,6.)
+ ctx2=core.TemporalContext(pos[:,0].float()[None]/40,source[None],target[None],torch.ones(1,n,dtype=torch.bool),2.,.2,.25,6.)
+ ctx0=core.TemporalContext(pos[:,0].float()[None]/40,source[None],target[None],torch.ones(1,n,dtype=torch.bool),0.,.2,.25,6.)
+ q,k,v=[torch.randn(1,2,n,128) for _ in range(3)]
+ seen=[]
+ monkeypatch.setattr(sol.native_kernel,'run',lambda kind,*a,**kw:(seen.append((kind,kw)),torch.zeros_like(q))[1])
+ out=sol.attention(q,k,v,plan,ctx2,tau=1.3,token_aug=256,sink_q=(0,1),spark_attn=True,topk_ratio=0.2)
+ assert out.shape==q.shape and len(seen)==1
+ assert seen[0][0]=='spark'
+ assert seen[0][1]['topk_ratio']==0.2 and seen[0][1]['token_aug']==0 and seen[0][1]['key_order_from']==64
+ # Without native kernel: strength=0 runs official ck.sol_attn with key_order_from; active bias raises.
+ monkeypatch.setattr(sol.native_kernel,'run',lambda *a,**kw:None)
+ calls=[]
+ def fake_ck(qs,ks,vs,**kw):calls.append(kw);return torch.zeros_like(qs)
+ monkeypatch.setattr(sol,'sol_function',lambda:fake_ck)
+ out0=sol.attention(q,k,v,plan,ctx0,tau=1.3,token_aug=256,sink_q=(0,1),spark_attn=True,topk_ratio=0.2)
+ assert out0.shape==q.shape and len(calls)==1
+ assert calls[0]['topk_ratio']==0.2 and calls[0]['token_aug']==0 and calls[0]['key_order_from']==64
+ with pytest.raises(RuntimeError,match='ONE-PASS native extension with Spark support'):
+  sol.attention(q,k,v,plan,ctx2,tau=1.3,sink_q=(0,1),spark_attn=True,topk_ratio=0.2)
 
 
 @pytest.mark.parametrize('module',[

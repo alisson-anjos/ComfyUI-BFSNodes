@@ -204,29 +204,40 @@ def patch_token_drop(model, frames, drop, video_index=1):
     install_gather(net)
     patched = model.clone()
     previous = patched.model_options.get('model_function_wrapper')
-    cache = [None, None]
+    layout_cache = {}
+    cache = {}
 
     def wrapper(model_function, args):
+        try:
+            from .minimax_h3_native_temporal import resolve_native_layout, slice_frames_for_window
+        except ImportError:
+            from minimax_h3_native_temporal import resolve_native_layout, slice_frames_for_window
         conds = args.get('c', {})
         payload = conds.get('minimax_payload') or {}
-        native = payload.get('layout')
-        if native is None:
-            raise RuntimeError('Native H3 layout missing. Update ComfyUI and use native AV latent conditioning.')
+        window = (conds.get('transformer_options') or {}).get('context_window')
+        window_key = tuple(int(i) for i in window.index_list) if window is not None else None
+        native = resolve_native_layout(conds, payload, layout_cache)
         if getattr(native, '_tara_keep', None) is not None:  # TARA downstream already applied this drop
             return previous(model_function, args) if previous else model_function(args['input'], args['timestep'], **conds)
-        if cache[0] is not native:
+        c_key = (id(native), window_key)
+        hit = cache.get(c_key)
+        if hit is None or hit[0] is not native:
+            if len(cache) >= 16:
+                cache.clear()
             refs = payload.get('refs', [])
             source = motion_rows(native, refs, video_index)
             blk = [r for r in refs if r['kind'] in ('video', 'video_audio')][video_index - 1]
             x = args['input'][0] if isinstance(args['input'], (list, tuple)) else args['input']
-            keep_src = keep_mask(frames.to(x.device), blk['latent_t'], blk['latent_h']//2, blk['latent_w']//2, drop)
+            win_frames = slice_frames_for_window(frames, window, blk['latent_t'])
+            keep_src = keep_mask(win_frames.to(x.device), blk['latent_t'], blk['latent_h']//2, blk['latent_w']//2, drop)
             keep = torch.ones(native.seq_len, dtype=torch.bool)
             src_idx = torch.nonzero(source).flatten()
             keep[src_idx[~keep_src]] = False
             print(f'[TARA-H3] reference token drop (no TARA): kept {int(keep_src.sum())}/{keep_src.numel()} rows of <Video {video_index}>; '
                   f'packed rows {native.seq_len} -> {int(keep.sum())}', flush=True)
-            cache[:] = [native, prune_layout(native, keep)]
-        copied = dict(args, c=dict(conds, minimax_payload=dict(payload, layout=cache[1])))
+            hit = (native, prune_layout(native, keep))
+            cache[c_key] = hit
+        copied = dict(args, c=dict(conds, minimax_payload=dict(payload, layout=hit[1])))
         return previous(model_function, copied) if previous else model_function(copied['input'], copied['timestep'], **copied['c'])
 
     patched.set_model_unet_function_wrapper(wrapper)

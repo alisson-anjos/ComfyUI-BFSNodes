@@ -27,7 +27,7 @@ def image_spans(layout, refs):
     return result
 
 
-def target_mask(mask,layout,plan):
+def target_mask(mask,layout,plan,context_window=None):
     total=plan.target_stop-plan.target_start
     if mask is None:return torch.ones(total)
     mask=mask.detach().float().cpu()
@@ -38,6 +38,14 @@ def target_mask(mask,layout,plan):
     if h*w!=plan.target_frame_rows:
         raise ValueError('Unsupported H3 target spatial layout for reference binding')
     spans=[(1,4,4,4,4)[i%5] for i in range(plan.frames)]
+    if context_window is not None and len(mask)>1 and len(mask)!=sum(spans):
+        full_starts=[0]
+        for i in range(int(context_window.total_frames)):
+            full_starts.append(full_starts[-1]+(1,4,4,4,4)[i%5])
+        if len(mask)==full_starts[-1] and len(context_window.index_list)==plan.frames:
+            resized=F.interpolate(mask[:,None].clamp(0,1),size=(h,w),mode='area')[:,0]
+            frames=[resized[full_starts[int(idx)]:full_starts[int(idx)+1]].mean(0) for idx in context_window.index_list]
+            return torch.stack(frames).reshape(-1)
     if len(mask) not in (1,sum(spans)):
         raise ValueError(f'Reference binding mask needs one static frame or {sum(spans)} frames matching the prepared 24fps shot; got {len(mask)}')
     resized=F.interpolate(mask[:,None].clamp(0,1),size=(h,w),mode='area')[:,0]
@@ -48,14 +56,14 @@ def target_mask(mask,layout,plan):
     return torch.stack(frames).reshape(-1)
 
 
-def build_biases(layout,refs,plan,controls,device):
+def build_biases(layout,refs,plan,controls,device,context_window=None):
     spans=image_spans(layout,refs)
     gains=[torch.zeros(plan.target_stop-plan.target_start) for _ in spans]
     for control in controls:
         picture=control['picture']
         if not 1<=picture<=len(spans):
             raise ValueError(f'Reference binding Picture {picture} is not attached; only {len(spans)} native pictures found')
-        mask=target_mask(control['mask'],layout,plan)
+        mask=target_mask(control['mask'],layout,plan,context_window=context_window)
         for index in range(len(spans)):
             gain=control['strength'] if index==picture-1 else control['other_strength']
             gains[index]+=mask*math.log(gain)

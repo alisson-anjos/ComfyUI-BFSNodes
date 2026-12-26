@@ -39,6 +39,12 @@ That does **not** mean attention has a 27.8% probability of picking that frame: 
 - **Need lower memory/cost:** change motion-reference resolution separately, starting at scale 1.0. A scale 0.5 gives roughly one quarter of the reference's spatial area, not one quarter of the entire model cost. Fine motions can be lost. Output resolution, LoRA strength, reference scale and these four temporal controls are different settings.
 - **Backend selection:** Flash Partitions, Kitchen and sol-attn are execution implementations with different numerical/performance properties. Picking a faster backend does not change the meaning of w,f,λ,c or prove equivalent visual quality.
 
+## Guide weight, kernels and shorter guides (1.125.0)
+
+- **`reference_mass`** (0.05 to 4.0, `redistribute` mode): how much attention the guide video gets in total. 1.0 is normal, below 1 leaves more room for your prompt and pictures, above 1 favours the guide. A higher value does not guarantee closer motion; 0.8 to 1.0 is a good start.
+- **`sparse_attention`**: what to do with a connected sparse attention node. `auto` measures the kernels once and uses sparse only when it is clearly faster, `use connected` always uses it, and `off (dense)` ignores it. See [ATTENTION_KERNELS.md](docs/ATTENTION_KERNELS.md).
+- **A guide shorter than the output** is aligned while it lasts; the rest of the video uses normal H3 attention.
+
 ## Important: zero strength is not full TARA OFF
 
 `strength=0` or `max_penalty=0` removes the temporal **bias**. The patch can still align temporal **RoPE** coordinates. For a proper native-reference TARA-OFF comparison, bypass the entire MODEL patch and route the original MODEL to both guider and scheduler, retaining the same native reference conditioning and LoRA. Switching to Add Guide is a different conditioning comparison.

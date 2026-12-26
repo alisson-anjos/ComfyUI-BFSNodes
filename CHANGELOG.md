@@ -2,6 +2,22 @@
 
 All notable changes to **ComfyUI-BFSNodes** are documented in this file.
 
+## [1.125.0] - 2026-12-26
+
+### Changed
+- **BFS MiniMax H3 TARA - Native Temporal Alignment** synced with [TARA-H3 v0.8.1](https://github.com/alisson-anjos/TARA-H3/releases/tag/v0.8.1). Existing workflows and node names keep working.
+- `attention_backend = auto` measures the available kernels once and uses the fastest one. New `sparse_attention` option (`auto`, `use connected`, `off (dense)`). `auto` normally picks full attention, so the same seed can give a slightly different video when a sparse attention node is connected. Choose `use connected` to always use that node.
+- New temporal kernel, about twice as fast, with the same result. It is downloaded automatically, also when an older official version is installed in Comfy Kitchen.
+- MiniMax H3 Context Windows are supported.
+
+### Added
+- `reference_mass`: how much attention the guide video gets in total (`redistribute` mode).
+- Node panel: kernel speeds, guide sync with and without TARA, and the direction of `reference_mass`.
+- [Attention kernels: speed and quality](docs/ATTENTION_KERNELS.md).
+
+### Fixed
+- A guide video shorter than the output no longer fails.
+
 ## [1.124.1] - 2026-11-30
 
 ### Changed

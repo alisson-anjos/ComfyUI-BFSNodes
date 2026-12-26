@@ -24,27 +24,39 @@ def sol_function():
     return fn
 
 
-def attention(q, k, v, plan, ctx, *, tau, token_aug=0, sink_q=(0, 0), kernel=None):
+def attention(q, k, v, plan, ctx, *, tau=1.3, token_aug=0, sink_q=(0, 0), spark_attn=False, topk_ratio=0.0, preserve_mass=False, mass_log=0.0, kernel=None):
+    kind = 'spark' if spark_attn else 'sol'
     if q.shape[0] != 1 or q.shape != k.shape or q.shape != v.shape or q.shape[-1] != 128:
-        raise ValueError('Temporal sol-attn requires one packed self-attention sequence with head dimension 128.')
+        raise ValueError(f'Temporal {kind}-attn requires one packed self-attention sequence with head dimension 128.')
     if plan.source_stop > plan.target_start:
-        raise ValueError('Temporal sol-attn requires native motion references before the target video.')
+        raise ValueError(f'Temporal {kind}-attn requires native motion references before the target video.')
+    sink_blocks = [0, (plan.target_start+63)//64]
+    key_order_from = sink_blocks[1]*64 if spark_attn else None
     if kernel is None:
-        native = native_kernel.run('sol',q,k,v,plan,ctx,tau=tau,token_aug=token_aug,sink_q=sink_q)
+        extra_native = {'preserve_mass': True, 'mass_log': float(mass_log)} if preserve_mass else {}
+        if spark_attn:
+            native = native_kernel.run('spark',q,k,v,plan,ctx,tau=tau,token_aug=0,sink_q=sink_q,
+                                       topk_ratio=float(topk_ratio),key_order_from=key_order_from,**extra_native)
+        else:
+            native = native_kernel.run('sol',q,k,v,plan,ctx,tau=tau,token_aug=token_aug,sink_q=sink_q,**extra_native)
         if native is not None:
             return native
     fn = sol_function() if kernel is None else kernel
-    # Sol's key bias is applied only in the exact branch: all conditioning keys,
+    # Sol/Spark's key bias is applied only in the exact branch: all conditioning keys,
     # including the selected motion video, must be forced exact regardless of
     # the ordinary sparse node's sink_conditioning setting.
-    sink_blocks = [0, (plan.target_start+63)//64]
-    common = dict(tau=float(tau), sink_blocks=sink_blocks, topk_ratio=0., tail=True, token_aug=int(token_aug))
+    common = dict(tau=float(tau), sink_blocks=sink_blocks, topk_ratio=float(topk_ratio) if spark_attn else 0.,
+                  tail=True, token_aug=0 if spark_attn else int(token_aug))
+    if spark_attn:
+        common['key_order_from'] = key_order_from
     qs, ks, vs = [x.transpose(1, 2) for x in (q, k, v)]
     if kernel is None and q.dtype == torch.float32:
         qs, ks, vs = [x.to(torch.bfloat16) for x in (qs, ks, vs)]
+    if (ctx.strength == 0 or ctx.cap == 0) and not (preserve_mass and float(mass_log) != 0.0):
+        return fn(qs, ks, vs, sink_q=list(sink_q), **common).transpose(1, 2).to(q.dtype)
+    if (spark_attn or preserve_mass) and kernel is None:
+        raise RuntimeError(f'Temporal {kind}-attn{" redistribute" if preserve_mass else ""} requires the Kitchen ONE-PASS native extension with Spark support.')
     out = fn(qs, ks, vs, sink_q=list(sink_q), **common).transpose(1, 2).clone()
-    if ctx.strength == 0 or ctx.cap == 0:
-        return out.to(q.dtype)
     cache_key = (q.device, q.shape[2], float(ctx.strength), float(ctx.window), float(ctx.falloff), float(ctx.cap))
     if getattr(plan, '_sol_bias_key', None) != cache_key:
         ft = ctx.times[0, plan.target_start:plan.target_stop:plan.target_frame_rows]
