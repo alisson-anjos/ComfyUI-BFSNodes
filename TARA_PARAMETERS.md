@@ -60,32 +60,13 @@ Kernel downloads are optional for the optimized Kitchen/Sol path; they are not t
 
 Comece nos padrões e ajuste um de cada vez. A imagem mostra uma preferência temporal, não uma garantia de sincronização. Zerar força ou limite desliga só o viés; para desligar TARA inteiro é necessário remover/bypassar o patch do MODEL.
 
-## In-node temporal field monitor (1.115.23)
+## The preview on the node
 
-The standalone **BFS MiniMax H3 TARA - Native Temporal Alignment (Experimental)**
-node includes an animated policy map. Change its parameters to see the free
-window, falloff and capped penalty ranges update immediately. The two axes are
-output time and guide time; a turquoise diagonal means low temporal penalty.
-The local view auto-zooms to keep the falloff visible. The horizontal scanning
-line is an illustration, **not an indication that diffusion renders frames
-sequentially**.
+With **Show TARA preview** on, the node shows two panels while it generates:
 
-The free range is `±window_seconds`. With nonzero strength and cap, the penalty
-reaches its cap at `±(window_seconds + falloff_seconds * sqrt(max_penalty / strength))`.
-A capped penalty is **not** a hard attention cutoff. Setting strength or cap to
-zero disables the bias, while temporal RoPE alignment remains enabled.
+- **Kernel speed:** the kernels measured on your GPU, whether each one keeps the full attention, and which one is in use.
+- **Guide sync:** how much of your video reads the guide at the right moment, without and with TARA. The top strip is the guide and the bottom bar is your video; straight lines mean the same timing. The bar below shows whether `reference_mass` pulls toward your prompt or toward the guide.
 
-During inference, real model-wrapper events report the evaluation number,
-backend and token counts. An evaluation is not necessarily a sampler step
-(e.g. CFG or a different sampler can evaluate more than once per step).
-Reported time is host wall time; the monitor adds no CUDA synchronization.
-The map is the applied bias policy, **not measured attention**, a decoded video
-preview, or a prediction of output quality. Changes to widgets during a running
-job affect the next queued execution; the current model keeps its queued settings.
+The numbers come from the attention of the current run. They measure timing, not image quality. Turning the preview off hides both panels and does not change the video.
 
-Update BFSNodes, restart ComfyUI and hard-refresh the browser. This panel is
-currently attached to the standalone TARA node, not the Planner conditioning node.
-
-From **1.115.24**, the standalone node has a **Show TARA preview** switch.
-Turning it off hides the panel, collapses its space and stops its animation.
-The choice is saved as a workflow node property; it does not change TARA or sampling.
+If the panels do not appear after an update, restart ComfyUI and reload the browser page with Ctrl+F5.

@@ -65,6 +65,8 @@ The `sparse_attention` option changes this:
 | `use connected` | Always use the connected sparse node |
 | `off (dense)` | Never use it |
 
+One sparse node is enough. If several are connected to the model, TARA uses the last one, ignores the others and says so in the log (BFSNodes 1.125.1 or newer; older versions stop with *Use only one Model Sparse Attention node*).
+
 ## Extra memory
 
 Extra VRAM for one attention call:

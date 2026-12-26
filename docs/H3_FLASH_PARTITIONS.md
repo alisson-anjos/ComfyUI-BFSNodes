@@ -1,3 +1,5 @@
+> **Development history.** This page records the first experimental versions (1.115.x). Its timings, defaults and limitations are no longer current. For today's behaviour see [TARA parameters](../TARA_PARAMETERS.md) and [ATTENTION_KERNELS.md](ATTENTION_KERNELS.md).
+
 # Flash Partitions for H3 native temporal alignment
 
 Flash Partitions is an inference implementation of BFS's bounded temporal attention rule. It retains the native video reference and the same temporal RoPE alignment, while evaluating the biased attention through native FlashAttention calls and stable partition merging. It requires no new learned weights and no per-score `torch.compile` kernel.

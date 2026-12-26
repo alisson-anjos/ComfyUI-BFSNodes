@@ -1,3 +1,5 @@
+> **Development history.** This page records the first experimental versions (1.115.x). Its timings, defaults and limitations are no longer current. For today's behaviour see [TARA parameters](TARA_PARAMETERS.md) and [ATTENTION_KERNELS.md](docs/ATTENTION_KERNELS.md).
+
 > **Experimental:** TARA - Native Temporal Alignment is opt-in. The Planner default remains aligned guide (Add Guide). Existing saved workflows keep their chosen mode.
 
 # Experimental H3 native temporal alignment
