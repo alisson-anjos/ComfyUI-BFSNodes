@@ -425,6 +425,11 @@ def attention_override(ctx, previous=None, backend=BACKENDS[1], plan=None, log_f
                 if 'No TARA attention kernel' not in str(exc): raise
                 chosen = BACKENDS[4]  # the fallback chain still has PyTorch efficient attention (older GPUs)
         timing=first[0]
+        if timing and report and not (measured and dense_backend == BACKENDS[4] and not reference_biases):
+            # Chosen by the user, not measured: tell the panel, or it keeps showing the previous run.
+            report(dict(phase='kernels', rows=n, kernels=[dict(
+                name=sparse_name if chosen == SOL_BACKEND else chosen, ms=None, extra_mb=None, used=True,
+                note='forced by sparse_attention' if chosen == SOL_BACKEND else 'not measured')]))
         if timing:
             if reason is not None:
                 sparse_name = 'spark-attn' if (sparse_patch is not None and sparse_compat.is_spark(sparse_patch)) else 'sol-attn'

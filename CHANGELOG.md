@@ -2,6 +2,11 @@
 
 All notable changes to **ComfyUI-BFSNodes** are documented in this file.
 
+## [1.125.2] - 2026-12-26
+
+### Fixed
+- The TARA *Kernel speed* panel now names the kernel you set yourself, such as `sparse_attention = use connected`. It used to keep showing the result of an earlier `auto` run, although the right kernel was running (TARA-H3 v0.8.3).
+
 ## [1.125.1] - 2026-12-26
 
 ### Fixed

@@ -78,12 +78,12 @@ def run_override(monkeypatch, *, has_triton, has_sage, has_flash, has_kitchen, f
         if (name == 'sage partitions' and not has_sage) or (name == 'flash' and not has_flash):
             raise ImportError(name)
         used.append(name)
-        time.sleep({'sage partitions': .01, 'flash': .02}.get(name, 0))
+        time.sleep({'sage partitions': .01, 'flash': .06}.get(name, 0))
         return q
     monkeypatch.setattr(nt, 'KERNEL_CHOICES', {})
     monkeypatch.setattr(ck, 'sol_attn_is_available', lambda *a: True)
     monkeypatch.setattr(nt.sol.native_kernel, 'supports_spark', lambda q: has_kitchen)
-    monkeypatch.setattr(nt.sol, 'attention', lambda q, *a, **k: (used.append('spark'), time.sleep(.05), q)[2])
+    monkeypatch.setattr(nt.sol, 'attention', lambda q, *a, **k: (used.append('spark'), time.sleep(.15), q)[2])
     monkeypatch.setattr(nt.fast, 'attention', partitions)
     monkeypatch.setattr(nt, 'fused', SimpleNamespace(attention=lambda q, *a: (used.append('sage fused'), time.sleep(.002), q)[2]) if has_triton else None)
     def native(kind, q, *a, **k):

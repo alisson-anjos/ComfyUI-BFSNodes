@@ -240,6 +240,11 @@ def test_spark_sparse_window_runs_native_or_falls_back_to_dense(monkeypatch,caps
  assert out2.shape==q.shape and len(seen)==1
  assert seen[0]['spark_attn'] is True and seen[0]['topk_ratio']==0.2 and seen[0]['token_aug']==0
  assert 'spark-attn ACTIVE: keep=20.0%' in capsys.readouterr().out
+ # The panel must name the forced kernel, not keep the result of an earlier `auto` run
+ reports=[]
+ node.attention_override(ctx,backend=node.SOL_BACKEND,plan=plan,sparse_patch=patch,dense_backend=node.BACKENDS[4],log_first=True,auto_dense=True,report=reports.append)(None,q,k,v,2,skip_reshape=True,skip_output_reshape=True)
+ assert [(r['phase'],[(x['name'],x['used'],x['ms'],x['note']) for x in r['kernels']]) for r in reports]==[('kernels',[('spark-attn',True,None,'forced by sparse_attention')])]
+ seen.clear()
  # Redistribute mode preserves mass and forwards preserve_mass + mass_log to spark-attn
  plan.preserve_mass=True;plan.mass_log=-0.5;plan._sol_active_logged=False
  seen.clear()

@@ -64,7 +64,7 @@ Comece nos padrões e ajuste um de cada vez. A imagem mostra uma preferência te
 
 With **Show TARA preview** on, the node shows two panels while it generates:
 
-- **Kernel speed:** the kernels measured on your GPU, whether each one keeps the full attention, and which one is in use.
+- **Kernel speed:** the kernels measured on your GPU, whether each one keeps the full attention, and which one is in use. If you choose the kernel yourself, only that one is shown, because nothing is measured.
 - **Guide sync:** how much of your video reads the guide at the right moment, without and with TARA. The top strip is the guide and the bottom bar is your video; straight lines mean the same timing. The bar below shows whether `reference_mass` pulls toward your prompt or toward the guide.
 
 The numbers come from the attention of the current run. They measure timing, not image quality. Turning the preview off hides both panels and does not change the video.

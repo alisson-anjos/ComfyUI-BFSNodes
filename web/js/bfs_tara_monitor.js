@@ -5,14 +5,16 @@ import { api } from "../../../scripts/api.js";
 export const isSparse = name => name === "spark-attn" || name === "sol-attn";
 export function kernelView(kernels) {
   const timed = kernels.filter(k => k.ms != null).sort((a, b) => a.ms - b.ms);
-  const used = timed.find(k => k.used), slowest = timed.at(-1);
-  const gain = used && slowest !== used ? slowest.ms / used.ms : 1;
+  const used = kernels.find(k => k.used), slowest = timed.at(-1), measured = used?.ms != null;
+  const gain = measured && slowest !== used ? slowest.ms / used.ms : 1;
   return {
     headline: used ? `Using ${used.name}` : "No kernel measured",
-    detail: gain >= 1.05 ? `${gain.toFixed(1)}× faster than ${slowest.name}` : "",
+    detail: used && !measured ? used.note : gain >= 1.05 ? `${gain.toFixed(1)}× faster than ${slowest.name}` : "",
+    // Set by the user: there is nothing to compare.
+    chosen: used && !measured ? { full: !isSparse(used.name) } : null,
     rows: timed.map(k => ({ name: k.name, used: Boolean(k.used), full: !isSparse(k.name), width: Math.max(4, 100 * k.ms / slowest.ms),
                             time: `${k.ms.toFixed(1)} ms`, memory: k.extra_mb == null ? "" : `${Math.round(k.extra_mb)} MB` })),
-    missing: kernels.filter(k => k.ms == null).map(k => ({ name: k.name, note: k.note || "not available" })),
+    missing: kernels.filter(k => k.ms == null && !k.used).map(k => ({ name: k.name, note: k.note || "not available" })),
   };
 }
 const element = (tag, css, text = "") => Object.assign(document.createElement(tag), { textContent: text, style: css });
@@ -23,6 +25,12 @@ export function renderKernels(body, info, data) {
   const top = element("div", "display:flex;align-items:baseline;gap:8px;margin:2px 0 6px");
   top.append(element("span", "color:#4fe3ce;font-size:15px;font-weight:600", view.headline),
              element("span", "color:#a9bad8", view.detail));
+  if (view.chosen) {
+    const note = element("div", "color:#b9c7e6;line-height:1.5;margin-top:4px");
+    note.append(element("span", `font-weight:600;color:${view.chosen.full ? "#4fe3ce" : "#ffb35c"}`, view.chosen.full ? "Full attention. " : "Approximate attention. "),
+                "This kernel was set on the node, so the others were not measured. Use auto to compare them.");
+    return body.replaceChildren(top, note);
+  }
   const head = element("div", grid + "color:#7186b5;font-size:10px;height:14px;white-space:nowrap");
   head.append(element("span", "", "Kernel"), element("span", "", "Speed"), element("span", "", "Attention"),
               element("span", "text-align:right", "Time"), element("span", "text-align:right", view.rows.some(k => k.memory) ? "Extra VRAM" : ""));
