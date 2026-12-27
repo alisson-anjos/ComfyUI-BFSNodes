@@ -9,8 +9,10 @@ import inspect
 import torch
 try:
     from . import minimax_h3_temporal_kernel as native_kernel
+    from . import minimax_h3_temporal_pruned as pruned_kernel
 except ImportError:
     import minimax_h3_temporal_kernel as native_kernel
+    import minimax_h3_temporal_pruned as pruned_kernel
 
 
 def sol_function():
@@ -24,7 +26,16 @@ def sol_function():
     return fn
 
 
-def attention(q, k, v, plan, ctx, *, tau=1.3, token_aug=0, sink_q=(0, 0), spark_attn=False, topk_ratio=0.0, preserve_mass=False, mass_log=0.0, kernel=None):
+def pruning_blocked(q, plan, ctx, mode):
+    """Why temporal pruning cannot run for this attention call, or None when it can."""
+    key_order_from = (plan.target_start+63)//64*64
+    reason = pruned_kernel.skip_reason(plan, ctx, q.shape[2], key_order_from, pruned_kernel.chunk_for(mode))
+    if reason is None and not native_kernel.supports_pruning(q) and not pruned_kernel.sidecar_ready(q):
+        reason = 'the installed temporal kernel has no pruning for this GPU and system'
+    return reason
+
+
+def attention(q, k, v, plan, ctx, *, tau=1.3, token_aug=0, sink_q=(0, 0), spark_attn=False, topk_ratio=0.0, preserve_mass=False, mass_log=0.0, temporal_pruning='off', kernel=None):
     kind = 'spark' if spark_attn else 'sol'
     if q.shape[0] != 1 or q.shape != k.shape or q.shape != v.shape or q.shape[-1] != 128:
         raise ValueError(f'Temporal {kind}-attn requires one packed self-attention sequence with head dimension 128.')
@@ -34,6 +45,32 @@ def attention(q, k, v, plan, ctx, *, tau=1.3, token_aug=0, sink_q=(0, 0), spark_
     key_order_from = sink_blocks[1]*64 if spark_attn else None
     if kernel is None:
         extra_native = {'preserve_mass': True, 'mass_log': float(mass_log)} if preserve_mass else {}
+        if spark_attn and temporal_pruning != 'off':
+            chunk = pruned_kernel.chunk_for(temporal_pruning)
+            reason = pruning_blocked(q, plan, ctx, temporal_pruning)
+            if reason is None:
+                if native_kernel.supports_pruning(q):
+                    extra_native['temporal_pruning_chunk'] = chunk
+                    if not getattr(plan, '_pruned_active_logged', False):
+                        print(
+                            f'[TARA-H3] temporal pruning ACTIVE: mode={temporal_pruning}, chunk={chunk}, '
+                            f'frames={plan.frames}, N={q.shape[2]} (far-field <Video 1> summary folding).',
+                            flush=True,
+                        )
+                        plan._pruned_active_logged = True
+                else:
+                    pruned = pruned_kernel.run_spark(
+                        q, k, v, plan, ctx,
+                        tau=tau, sink_q=sink_q, topk_ratio=float(topk_ratio),
+                        key_order_from=key_order_from, preserve_mass=preserve_mass,
+                        mass_log=float(mass_log), mode=temporal_pruning,
+                    )
+                    if pruned is not None:
+                        return pruned
+                    reason = 'the pruned kernel could not group the video tokens'
+            if reason and not getattr(plan, '_pruned_skip_logged', False):
+                pruned_kernel.log_skipped(reason)
+                plan._pruned_skip_logged = True
         if spark_attn:
             native = native_kernel.run('spark',q,k,v,plan,ctx,tau=tau,token_aug=0,sink_q=sink_q,
                                        topk_ratio=float(topk_ratio),key_order_from=key_order_from,**extra_native)

@@ -189,3 +189,65 @@ def test_vsa_under_another_sparse_node_is_still_rejected():
  ns,make=load_sparse_factories()
  override=ns['make_attention_override'](make(),ns['make_attention_override'](make(vsa=True),None))
  with pytest.raises(ValueError,match='only sol-attn and spark-attn'):compat.selection({'optimized_attention_override':override})
+
+
+def test_temporal_pruning_widget_and_validation():
+ import minimax_h3_native_temporal as nt
+ opt=nt.BFSMiniMaxH3NativeTemporal.INPUT_TYPES()['optional']
+ assert list(opt.keys())[-1]=='temporal_pruning'
+ choices,meta=opt['temporal_pruning']
+ assert choices==['off','auto (balanced 4096)','fast (2048)']
+ assert meta['default']=='off' and meta['advanced'] is True
+ with pytest.raises(ValueError,match='temporal_pruning'):
+  nt.patch_temporal_model(None,temporal_pruning='invalid-mode')
+
+
+def test_temporal_pruning_forwarding_and_fallback(monkeypatch,capsys):
+ torch.manual_seed(14);frames,sf,tf=4,2,3;n=32
+ pos=torch.zeros(n,3,dtype=torch.float64)
+ times=torch.tensor([0,1,2,3],dtype=torch.float64)*5/3
+ pos[4:12,0]=times.repeat_interleave(sf);pos[16:28,0]=times.repeat_interleave(tf)
+ source=torch.zeros(n,dtype=torch.bool);source[4:12]=True
+ target=torch.zeros(n,dtype=torch.bool);target[16:28]=True
+ plan=fast.make_plan(pos,source,target,2.,.2,.25,6.)
+ ctx=core.TemporalContext(pos[:,0].float()[None]/40,source[None],target[None],torch.ones(1,n,dtype=torch.bool),2.,.2,.25,6.)
+ q,k,v=[torch.randn(1,2,n,128) for _ in range(3)]
+ seen=[]
+ monkeypatch.setattr(sol.native_kernel,'supports_pruning',lambda _q:True)
+ monkeypatch.setattr(sol.native_kernel,'run',lambda kind,*a,**kw:(seen.append((kind,kw)),torch.zeros_like(q))[1])
+ def run(mode):
+  for name in ('_pruned_active_logged','_pruned_skip_logged'):
+   if hasattr(plan,name):delattr(plan,name)
+  for _ in range(2):sol.attention(q,k,v,plan,ctx,tau=1.3,spark_attn=True,topk_ratio=0.2,temporal_pruning=mode)
+  return seen[-1][1],[x for x in capsys.readouterr().out.splitlines() if 'temporal pruning' in x]
+ kw,log=run('auto (balanced 4096)')  # 4 frames: too short, said once
+ assert 'temporal_pruning_chunk' not in kw and len(log)==1 and 'NOT used' in log[0] and 'short' in log[0]
+ kw,log=run('off')
+ assert 'temporal_pruning_chunk' not in kw and not log
+ monkeypatch.setattr(sol.pruned_kernel,'skip_reason',lambda *a:None)
+ kw,log=run('auto (balanced 4096)')
+ assert seen[-1][0]=='spark' and kw['temporal_pruning_chunk']==4096 and len(log)==1 and 'ACTIVE' in log[0]
+ # When the binary has no pruning, the sidecar returning None falls through and says why.
+ monkeypatch.setattr(sol.native_kernel,'supports_pruning',lambda _q:False)
+ monkeypatch.setattr(sol.pruned_kernel,'run_spark',lambda *a,**kw:None)
+ kw,log=run('fast (2048)')
+ assert seen[-1][0]=='spark' and 'temporal_pruning_chunk' not in kw and len(log)==1 and 'no pruning' in log[0]
+
+
+def test_temporal_pruning_skip_reasons():
+ from types import SimpleNamespace as S
+ reason=sol.pruned_kernel.skip_reason
+ ctx=S(strength=2.,cap=6.)
+ assert reason(S(frames=24),ctx,64+16385,64,4096) is None
+ assert 'short' in reason(S(frames=23),ctx,64+16385,64,4096)
+ assert 'tokens' in reason(S(frames=24),ctx,64+16384,64,4096)
+ assert '0' in reason(S(frames=24),S(strength=0.,cap=6.),64+16385,64,4096)
+
+
+def test_pruning_support_asks_the_binary(monkeypatch):
+ from types import SimpleNamespace as S
+ q=S(device='cuda');kernel=sol.native_kernel
+ monkeypatch.setattr(kernel,'supports_spark',lambda _q:True)
+ for api,expected in ((S(),False),(S(supports_temporal_pruning=lambda d:False),False),(S(supports_temporal_pruning=lambda d:True),True)):
+  monkeypatch.setattr(kernel,'api_for',lambda _q,api=api:api)
+  assert kernel.supports_pruning(q) is expected

@@ -37,6 +37,10 @@ try:
 except ImportError:
     import minimax_h3_temporal_probe as probe
 try:
+    from .minimax_h3_temporal_pruned import PRUNING_MODES, log_skipped
+except ImportError:
+    from minimax_h3_temporal_pruned import PRUNING_MODES, log_skipped
+try:
     from . import minimax_h3_temporal_triton as fused
 except ImportError:
     try:
@@ -322,7 +326,7 @@ def _is_kernel_error(exc):
     return isinstance(exc, (ImportError, RuntimeError, OSError)) or type(exc).__module__.startswith('triton')
 
 
-def attention_override(ctx, previous=None, backend=BACKENDS[1], plan=None, log_first=False, sparse_patch=None, dense_backend=None, reference_biases=None, blocks=(0, 10**6), failed=None, auto_sparse=False, auto_dense=False, report=None, live=None, activity=None, used=None):
+def attention_override(ctx, previous=None, backend=BACKENDS[1], plan=None, log_first=False, sparse_patch=None, dense_backend=None, reference_biases=None, blocks=(0, 10**6), failed=None, auto_sparse=False, auto_dense=False, report=None, live=None, activity=None, used=None, temporal_pruning=PRUNING_MODES[0]):
     used = {} if used is None else used
     def count(name):  # which attention really ran, for the metrics
         used[name] = used.get(name, 0)+1
@@ -378,6 +382,9 @@ def attention_override(ctx, previous=None, backend=BACKENDS[1], plan=None, log_f
             raise ValueError('Native temporal attention does not support another attention mask override.')
         if not (ctx.strength and ctx.cap) and not reference_biases:
             # No temporal bias (clock alignment only): the selected attention backend runs unchanged.
+            if first[0] and temporal_pruning != PRUNING_MODES[0]:
+                log_skipped('strength or max_penalty is 0')
+                first[0] = False
             if previous:
                 return previous(original, q, k, v, heads, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
             return original(q, k, v, heads, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
@@ -385,6 +392,13 @@ def attention_override(ctx, previous=None, backend=BACKENDS[1], plan=None, log_f
             q, k, v = [x.view(x.shape[0], x.shape[1], heads, -1).transpose(1, 2) for x in (q,k,v)]
         chosen = backend
         reason = None
+        prune_blocked = None
+        if temporal_pruning != PRUNING_MODES[0]:
+            if reference_biases:
+                prune_blocked = 'prompt or reference weights are active'
+            elif backend != SOL_BACKEND or not sparse_compat.is_spark(sparse_patch):
+                prune_blocked = 'it needs a connected Model Sparse Attention node set to spark-attn, and sparse_attention not set to off'
+        pruning = False  # pruning asked for and possible: spark-attn runs without competing with the other kernels
         if backend == SOL_BACKEND:
             options = kwargs.get('transformer_options') or {}
             is_spark = sparse_compat.is_spark(sparse_patch)
@@ -402,12 +416,16 @@ def attention_override(ctx, previous=None, backend=BACKENDS[1], plan=None, log_f
                 sparse_patch.log_once(('temporal_dense', n, reason), f'temporal dense fallback: {reason}')
                 chosen = dense_backend
             else:
+                if temporal_pruning != PRUNING_MODES[0] and prune_blocked is None:
+                    prune_blocked = sol.pruning_blocked(q, plan, ctx, temporal_pruning)
+                    pruning = prune_blocked is None
                 def sparse_attention():
                     _, sink_q = sparse_patch.sinks(options, n)
                     return sol.attention(q,k,v,plan,ctx,tau=sparse_patch.tau,
                                          token_aug=0 if is_spark else sparse_patch.extra_tokens,sink_q=sink_q,
                                          spark_attn=is_spark,topk_ratio=float(sparse_patch.topk_ratio) if is_spark else 0.0,
-                                         preserve_mass=preserve_mass,mass_log=mass_log)
+                                         preserve_mass=preserve_mass,mass_log=mass_log,
+                                         temporal_pruning=temporal_pruning if pruning else PRUNING_MODES[0])
         def kitchen_full():
             # Every key exact: same precision as sage fused, without Triton or SageAttention.
             if preserve_plan(plan):
@@ -418,7 +436,7 @@ def attention_override(ctx, previous=None, backend=BACKENDS[1], plan=None, log_f
             if full is None:
                 raise RuntimeError('needs the Comfy Kitchen temporal kernel')
             return full
-        measured = (auto_sparse and backend == SOL_BACKEND) or (auto_dense and chosen == BACKENDS[4])
+        measured = (auto_sparse and backend == SOL_BACKEND and not pruning) or (auto_dense and chosen == BACKENDS[4])
         if measured and dense_backend == BACKENDS[4] and not reference_biases:
             chain = {'sage fused': BACKENDS[4], 'sage partitions': BACKENDS[3], 'flash partitions': BACKENDS[0]}
             candidates = [
@@ -449,7 +467,7 @@ def attention_override(ctx, previous=None, backend=BACKENDS[1], plan=None, log_f
             # Chosen by the user, not measured: tell the panel, or it keeps showing the previous run.
             report(dict(phase='kernels', rows=n, kernels=[dict(
                 name=sparse_name if chosen == SOL_BACKEND else chosen, ms=None, extra_mb=None, used=True,
-                note='forced by sparse_attention' if chosen == SOL_BACKEND else 'not measured')]))
+                note='forced by temporal_pruning' if pruning and auto_sparse else 'forced by sparse_attention' if chosen == SOL_BACKEND else 'not measured')]))
         if timing:
             if reason is not None:
                 sparse_name = 'spark-attn' if (sparse_patch is not None and sparse_compat.is_spark(sparse_patch)) else 'sol-attn'
@@ -463,6 +481,8 @@ def attention_override(ctx, previous=None, backend=BACKENDS[1], plan=None, log_f
                 display_backend='auto: sage fused (no Kitchen one-pass binary for this GPU)'
             elif chosen==AUGMENTED and getattr(plan, 'prefer_fused', False) and fused is not None:
                 display_backend='sage fused, per-row times (token drop)'
+            if temporal_pruning != PRUNING_MODES[0] and not pruning:
+                log_skipped(prune_blocked or reason)
             print(f'[TARA-H3] first attention starting: backend={display_backend}, Q={tuple(q.shape)}, dtype={q.dtype}',flush=True)
             if q.is_cuda: torch.cuda.synchronize(q.device)
             started=time.perf_counter()
@@ -593,8 +613,9 @@ def patch_temporal_model(model, video_index=1, strength=2.0, window=0.2, falloff
                          structure_guidance=1.0, structure_sigma_min=0.0, bias_block_start=0, bias_block_end=10**6, bias_sigma_min=0.0,
                          strength_scale=STRENGTH_SCALES[0], token_drop_share=0.0, reference_frames=None,
                          reference_mode=REFERENCE_MODES[0], reference_mass=1.0,
-                         sparse_attention=SPARSE_MODES[1], watched=None):
+                         sparse_attention=SPARSE_MODES[1], watched=None, temporal_pruning=PRUNING_MODES[0]):
     if sparse_attention not in SPARSE_MODES: raise ValueError('Unknown sparse_attention mode')
+    if temporal_pruning not in PRUNING_MODES: raise ValueError('Unknown temporal_pruning mode')
     if not 0.0 <= token_drop_share < 1.0: raise ValueError('reference_token_drop must be in [0, 1)')
     if token_drop_share > 0 and reference_frames is None:
         raise ValueError('reference_token_drop needs reference_frames: connect the same frames that go into Reference to Video as <Video N>.')
@@ -621,7 +642,7 @@ def patch_temporal_model(model, video_index=1, strength=2.0, window=0.2, falloff
         raise RuntimeError("This PyTorch build lacks native FlashAttention with LSE. Update PyTorch or select flex (original).")
     cfg = core.options(dict(native_temporal_alignment=True, native_temporal_strength=strength,
                             native_temporal_window_seconds=window, native_temporal_falloff_seconds=falloff,
-                            native_temporal_max_penalty=cap))
+                            native_temporal_max_penalty=cap, native_temporal_pruning=temporal_pruning))
     if isinstance(video_index, bool) or not isinstance(video_index, int) or video_index < 1:
         raise ValueError('motion_video_index must be a positive integer')
     if model is None:
@@ -842,7 +863,8 @@ def patch_temporal_model(model, video_index=1, strength=2.0, window=0.2, falloff
                                                                     auto_sparse=sparse_attention == SPARSE_MODES[0],
                                                                     auto_dense=backend == AUTO, report=telemetry,
                                                                     live=live if telemetry and 'live' not in failed_backends else None,
-                                                                    activity=activity, used=used)
+                                                                    activity=activity, used=used,
+                                                                    temporal_pruning=temporal_pruning)
         copied = dict(args, c=dict(conds, minimax_payload=dict(payload, layout=model_native if native_rope else layout), transformer_options=to))
         if not logged[0]:
             rows = int(source.sum()) // max(frames, 1)
@@ -908,7 +930,8 @@ def patch_temporal_model(model, video_index=1, strength=2.0, window=0.2, falloff
     run_metrics.install(patched, telemetry, used, dict(
         strength=strength, reference_mode=reference_mode, reference_mass=reference_mass, attention_backend=backend,
         sparse_attention=sparse_attention, blocks=[bias_block_start, min(bias_block_end, len(getattr(net, 'blocks', ()))-1)],
-        reference_token_drop=token_drop_share, structure_guidance=structure_guidance))
+        reference_token_drop=token_drop_share, structure_guidance=structure_guidance,
+        temporal_pruning=temporal_pruning))
     patched.model_options[MARKER] = dict(version=core.VERSION, video_index=video_index, backend=backend, **cfg)
     return patched
 
@@ -945,7 +968,9 @@ class BFSMiniMaxH3NativeTemporal:
                 'reference_mass': ('FLOAT', {'default': 1.0, 'min': 0.05, 'max': 4.0, 'step': 0.05, 'tooltip': 'redistribute only: share of attention the output gives the motion video, relative to native H3 (1 = native). Lower = follows the prompt/LoRA more and copies the video less; the timing still comes from the bias.'}),
                 'sparse_attention': (SPARSE_MODES, {'default': SPARSE_MODES[0], 'advanced': True,
                     'tooltip': 'What to do with a connected Model Sparse Attention node. Sparse attention skips part of the attention: with TARA it is only a little faster, only on larger videos, and it changes the result. auto: use it only when it is at least 20% faster than full attention on this GPU (measured once, see the panel). use connected: always use it. off (dense): never use it. No effect when no sparse node is connected. One sparse node is enough: with several, the last one is used and the others are ignored. Numbers: docs/ATTENTION_KERNELS.md'}),
-                'reference_frames': ('IMAGE', {'tooltip':'The frames of the motion video, the same ones connected to Reference to Video as <Video N>. Only needed for reference_token_drop.'})}}
+                'reference_frames': ('IMAGE', {'tooltip':'The frames of the motion video, the same ones connected to Reference to Video as <Video N>. Only needed for reference_token_drop.'}),
+                'temporal_pruning': (PRUNING_MODES, {'default': PRUNING_MODES[0], 'advanced': True,
+                    'tooltip': 'Experimental speedup for long clips (24 latent frames or more) with spark-attn: distant moments of the motion video are read through summaries. While it can run, spark-attn is used even with sparse_attention on auto. Needs a connected spark-attn node. It changes the result: fast motion held up in two 10 s tests, but small invented details are possible. off (default): standard kernel. auto (balanced 4096): steps about 1.45x faster in three 10 s tests on an RTX 5090. fast (2048): slightly faster. When it cannot run, the console says why. Details: docs/ATTENTION_KERNELS.md'})}}
     RETURN_TYPES = ('MODEL',)
     FUNCTION = 'apply'
     CATEGORY = 'BFS/MiniMax H3'
@@ -957,7 +982,7 @@ class BFSMiniMaxH3NativeTemporal:
     def apply(self, model, motion_video_index=1, strength=2.0, window_seconds=0.2, falloff_seconds=0.25, max_penalty=6.0, attention_backend=AUTO, unique_id=None,
               structure_guidance=1.0, structure_sigma_min=0.0, strength_scale=STRENGTH_SCALES[0], bias_preset='full', bias_block_start=0, bias_block_end=99, bias_sigma_min=0.0,
               reference_token_drop=0.0, reference_frames=None, reference_mode=REFERENCE_MODES[2], reference_mass=1.0,
-              sparse_attention=SPARSE_MODES[0]):
+              sparse_attention=SPARSE_MODES[0], temporal_pruning=PRUNING_MODES[0]):
         if BIAS_PRESETS.get(bias_preset) is not None:
             bias_block_start, bias_block_end, bias_sigma_min = BIAS_PRESETS[bias_preset]
         def report(data):
@@ -974,7 +999,8 @@ class BFSMiniMaxH3NativeTemporal:
                                      strength_scale=strength_scale, token_drop_share=reference_token_drop,
                                      reference_frames=reference_frames, reference_mode=reference_mode, reference_mass=reference_mass,
                                      sparse_attention=sparse_attention,
-                                     watched=lambda: str(unique_id) in block_activity.WATCHED),)
+                                     watched=lambda: str(unique_id) in block_activity.WATCHED,
+                                     temporal_pruning=temporal_pruning),)
 
 NODE_CLASS_MAPPINGS = {'BFSMiniMaxH3NativeTemporal': BFSMiniMaxH3NativeTemporal}
 NODE_DISPLAY_NAME_MAPPINGS = {'BFSMiniMaxH3NativeTemporal': 'BFS MiniMax H3 TARA - Native Temporal Alignment'}

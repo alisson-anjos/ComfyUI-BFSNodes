@@ -43,6 +43,7 @@ That does **not** mean attention has a 27.8% probability of picking that frame: 
 
 - **`reference_mass`** (0.05 to 4.0, `redistribute` mode): how much attention the guide video gets in total. 1.0 is normal, below 1 leaves more room for your prompt and pictures, above 1 favours the guide. A higher value does not guarantee closer motion; 0.8 to 1.0 is a good start.
 - **`sparse_attention`**: what to do with a connected sparse attention node. `auto` measures the kernels once and uses sparse only when it is clearly faster, `use connected` always uses it, and `off (dense)` ignores it. See [ATTENTION_KERNELS.md](docs/ATTENTION_KERNELS.md).
+- **`temporal_pruning`** (advanced, experimental, default `off`): optional `spark-attn` speedup for long clips (`>= 24` latent frames) that groups target keys inside local time windows (`4096` or `2048` tokens) and folds pure-far `<Video 1>` blocks through their summary keys. `auto (balanced 4096)` made each step about 1.45× faster in three 10 s scenes at `1472×832` or `832×1472` (RTX 5090, `keep=20%`). While it can run, spark-attn is used even when `sparse_attention` is `auto`; `off (dense)` turns both off. It changes the result, skips short clips, and the console says why when it does not run. See [ATTENTION_KERNELS.md](docs/ATTENTION_KERNELS.md#temporal-pruning-for-long-clips-spark-attn).
 - **A guide shorter than the output** is aligned while it lasts; the rest of the video uses normal H3 attention.
 
 ## Important: zero strength is not full TARA OFF
@@ -57,6 +58,7 @@ Kernel downloads are optional for the optimized Kitchen/Sol path; they are not t
 - **Falloff 0,25 s:** controla a suavidade da queda fora da janela. Menor faz a penalização crescer mais rápido.
 - **Força 2:** multiplica a penalização dos momentos distantes. Não é a força do LoRA nem da identidade.
 - **Limite 6:** impede que a penalização cresça indefinidamente. Momentos distantes continuam disponíveis.
+- **Poda temporal (`temporal_pruning`, avançado, experimental, padrão `off`):** aceleração opcional para `spark-attn` em vídeos longos (`>= 24` frames latentes). Agrupa os tokens em janelas locais no tempo (`4096` ou `2048`) e resume os frames distantes de `<Video 1>` onde a penalidade já está no limite. Em três cenas de 10 s (`1472×832` ou `832×1472`, `keep=20%`, RTX 5090), cada passo ficou cerca de 1,45× mais rápido. Muda o resultado, pula clipes curtos, e o console diz o motivo quando não roda.
 
 Comece nos padrões e ajuste um de cada vez. A imagem mostra uma preferência temporal, não uma garantia de sincronização. Zerar força ou limite desliga só o viés; para desligar TARA inteiro é necessário remover/bypassar o patch do MODEL.
 

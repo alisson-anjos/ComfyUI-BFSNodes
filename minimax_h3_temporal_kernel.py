@@ -70,6 +70,14 @@ def supports_spark(q):
     return sol_fn is not None and 'key_order_from' in inspect.signature(sol_fn).parameters
 
 
+def supports_pruning(q):
+    """Ask the loaded binary, not only the Python API: an older one reads the pruning flag as preserve_mass."""
+    if not supports_spark(q):
+        return False
+    check = getattr(api_for(q), 'supports_temporal_pruning', None)
+    return callable(check) and bool(check(q.device))
+
+
 def run(kind, q, k, v, plan, ctx, **kwargs):
     api = api_for(q)
     if api is None:

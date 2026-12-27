@@ -2,6 +2,15 @@
 
 All notable changes to **ComfyUI-BFSNodes** are documented in this file.
 
+## [1.126.0] - 2026-12-27
+
+### Added
+- **`temporal_pruning`** on the TARA node (experimental, off by default): optional speedup for long clips with spark-attn. In three 10 s scenes on an RTX 5090 each step was about 1.45x faster; the whole run gains less. It changes the result and small invented details are possible (TARA-H3 v0.8.6). See `docs/ATTENTION_KERNELS.md`.
+
+### Changed
+- New temporal kernels (`temporal-native-8e98183`, Linux and Windows). They are downloaded and checked on first use. With pruning off the result is the same as before.
+- With pruning on, the console says when it runs, or why it does not.
+
 ## [1.125.4] - 2026-12-26
 
 ### Added

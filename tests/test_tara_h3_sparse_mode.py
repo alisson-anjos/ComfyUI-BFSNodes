@@ -38,7 +38,7 @@ def test_unknown_mode():
 
 def test_new_input_keeps_saved_widget_order():
     names = [n for n in nt.BFSMiniMaxH3NativeTemporal.INPUT_TYPES()['optional'] if n != 'reference_frames']
-    assert names[-2:] == ['reference_mass', 'sparse_attention']
+    assert names[-3:] == ['reference_mass', 'sparse_attention', 'temporal_pruning']
 
 
 def boom(*a, **k):
@@ -66,7 +66,7 @@ class Spark:
     def log_once(self, *a): pass
 
 
-def run_override(monkeypatch, *, has_triton, has_sage, has_flash, has_kitchen, full=False):
+def run_override(monkeypatch, *, has_triton, has_sage, has_flash, has_kitchen, full=False, pruning='off', blocked=None, auto=True):
     """One attention call with spark-attn connected on a machine that lacks some kernels."""
     from types import SimpleNamespace
     import comfy_kitchen as ck
@@ -83,7 +83,8 @@ def run_override(monkeypatch, *, has_triton, has_sage, has_flash, has_kitchen, f
     monkeypatch.setattr(nt, 'KERNEL_CHOICES', {})
     monkeypatch.setattr(ck, 'sol_attn_is_available', lambda *a: True)
     monkeypatch.setattr(nt.sol.native_kernel, 'supports_spark', lambda q: has_kitchen)
-    monkeypatch.setattr(nt.sol, 'attention', lambda q, *a, **k: (used.append('spark'), time.sleep(.15), q)[2])
+    monkeypatch.setattr(nt.sol, 'attention', lambda q, *a, **k: (used.append('spark' if k['temporal_pruning'] == 'off' else 'spark pruned'), time.sleep(.15), q)[2])
+    monkeypatch.setattr(nt.sol, 'pruning_blocked', lambda *a: blocked)
     monkeypatch.setattr(nt.fast, 'attention', partitions)
     monkeypatch.setattr(nt, 'fused', SimpleNamespace(attention=lambda q, *a: (used.append('sage fused'), time.sleep(.002), q)[2]) if has_triton else None)
     def native(kind, q, *a, **k):
@@ -95,9 +96,11 @@ def run_override(monkeypatch, *, has_triton, has_sage, has_flash, has_kitchen, f
     monkeypatch.setattr(nt.sol.native_kernel, 'run', native)
     q = torch.zeros(1, 2, 16, 128)
     override = nt.attention_override(ctx, backend=nt.SOL_BACKEND, plan=SimpleNamespace(preserve_mass=True, mass_log=0.0),
-                                     sparse_patch=Spark(), dense_backend=nt.BACKENDS[4], auto_sparse=True, log_first=True,
+                                     sparse_patch=Spark(), dense_backend=nt.BACKENDS[4], auto_sparse=auto, log_first=True, temporal_pruning=pruning,
                                      report=reports.append)
     override(None, q, q, q, 2, skip_reshape=True, skip_output_reshape=True, transformer_options={'block_index': 0})
+    if pruning != 'off' and blocked is None:
+        assert used == ['spark pruned']  # nothing else was measured
     return used[-1], reports
 
 
@@ -147,3 +150,35 @@ def test_unavailable_kernel_reads_calmly_and_keeps_the_reason(monkeypatch, capsy
     assert [row['note'] for row in rows] == ['', 'not available on this system', 'not enough memory']
     assert rows[1]['detail'] == 'USE_FLASH_ATTENTION was not enabled for build.'
     assert 'flash partitions (not available on this system: USE_FLASH_ATTENTION' in capsys.readouterr().out
+
+
+MACHINE = dict(has_triton=True, has_sage=True, has_flash=True, has_kitchen=True)
+PRUNE = 'auto (balanced 4096)'
+
+
+@pytest.mark.parametrize('auto', [True, False])
+def test_pruning_runs_whatever_the_sparse_choice_is(monkeypatch, capsys, auto):
+    pytest.importorskip('comfy_kitchen')
+    used, reports = run_override(monkeypatch, **MACHINE, pruning=PRUNE, auto=auto)
+    row, = reports[0]['kernels']
+    assert used == 'spark pruned' and row['name'] == 'spark-attn' and row['used']
+    assert row['note'] == ('forced by temporal_pruning' if auto else 'forced by sparse_attention')
+    assert nt.KERNEL_CHOICES == {} and 'NOT used' not in capsys.readouterr().out
+
+
+def test_auto_still_measures_when_pruning_cannot_run(monkeypatch, capsys):
+    pytest.importorskip('comfy_kitchen')
+    used, reports = run_override(monkeypatch, **MACHINE, pruning=PRUNE, blocked='the clip is short')
+    out = capsys.readouterr().out
+    assert used == 'sage fused' and len(reports[0]['kernels']) == 5
+    assert out.count('temporal pruning NOT used: the clip is short') == 1 and 'pruning ACTIVE' not in out
+
+
+def test_pruning_without_spark_says_what_is_missing(monkeypatch, capsys):
+    from types import SimpleNamespace
+    ctx = SimpleNamespace(times=torch.zeros(1, 16), strength=2.0, window=0.2, falloff=0.25, cap=10.0)
+    monkeypatch.setattr(nt.fast, 'attention', lambda q, *a, **k: q)
+    q = torch.zeros(1, 2, 16, 128)
+    nt.attention_override(ctx, backend=nt.BACKENDS[0], plan=SimpleNamespace(), log_first=True, temporal_pruning=PRUNE)(
+        None, q, q, q, 2, skip_reshape=True, skip_output_reshape=True)
+    assert capsys.readouterr().out.count('NOT used: it needs a connected Model Sparse Attention') == 1

@@ -28,7 +28,7 @@ SOURCE_COMMIT = MANIFEST['source_commit']
 RAW = f'https://raw.githubusercontent.com/alisson-anjos/comfy-kitchen/{SOURCE_COMMIT}'
 RELEASE = 'https://github.com/alisson-anjos/comfy-kitchen/releases/download/'+MANIFEST['release_tag']
 COMMON_ASSETS = (
-    ('temporal_attention.py', RAW+'/comfy_kitchen/temporal_attention.py', '239ffa7a593fbdf86b9c11b5548d15bd2fc38fb29e50fa665891a2690e4c2954', 256*1024),
+    ('temporal_attention.py', RAW+'/comfy_kitchen/temporal_attention.py', '5ea4a9a298acae93f428ad79c35558bdb1f855c3815160858d5537e9b184873b', 256*1024),
     ('LICENSE', RAW+'/LICENSE', 'cd1c9ea1573c9047e9b5a3676ecc1c8f755e56f249ac1ebd8b5ceda7899037da', 64*1024),
     ('NOTICE', RAW+'/NOTICE', '35c43127ad3acbd6bc94ff63c56684a7c26eedf07795e596c8105a0476dae2ea', 64*1024),
 )
